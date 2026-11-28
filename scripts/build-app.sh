@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Builds "build/Quick Chat.app" from the SwiftPM executable and codesigns it.
+# Builds and signs "build/Quick Chat.app".
 #
 # Environment overrides:
 #   BUNDLE_ID          CFBundleIdentifier            (default: dev.shuaibird.quickchat)
 #   VERSION            CFBundleShortVersionString    (default: latest git tag minus "v", else 0.0.0-dev)
 #   BUILD_NUMBER       CFBundleVersion               (default: git commit count, else 1)
+#   DIRECT_BUILD=1     compile via swiftc on this Mac when SwiftPM cannot build the manifest
+#   SWIFT_VFS_OVERLAY  optional Clang/Swift VFS overlay for a direct build
 #   UNIVERSAL=1        build arm64 + x86_64 instead of the host architecture only
 #   CODESIGN_IDENTITY  signing identity; "-" forces ad-hoc
 #                      (default: first "Apple Development" identity, else ad-hoc)
@@ -21,14 +23,30 @@ VERSION="${VERSION:-0.0.0-dev}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 APP="build/${APP_NAME}.app"
 
-SWIFT_FLAGS="-c release"
-if [ "${UNIVERSAL:-0}" = "1" ]; then
-  SWIFT_FLAGS="${SWIFT_FLAGS} --arch arm64 --arch x86_64"
+if [ "${DIRECT_BUILD:-0}" = "1" ]; then
+  if [ "${UNIVERSAL:-0}" = "1" ]; then
+    echo "DIRECT_BUILD builds only for the host architecture. Use SwiftPM for UNIVERSAL=1." >&2
+    exit 1
+  fi
+  BIN_DIR="$PWD/build/direct"
+  mkdir -p "$BIN_DIR"
+  SWIFTC_FLAGS=(-O -whole-module-optimization -swift-version 6 -module-name "$EXECUTABLE"
+    -target "$(uname -m)-apple-macosx14.0" -sdk "$(xcrun --sdk macosx --show-sdk-path)")
+  if [ -n "${SWIFT_VFS_OVERLAY:-}" ]; then
+    SWIFTC_FLAGS+=(-vfsoverlay "$SWIFT_VFS_OVERLAY")
+  fi
+  echo "==> swiftc (direct build)"
+  find Sources/QuickChat -name '*.swift' -print0 |
+    xargs -0 swiftc "${SWIFTC_FLAGS[@]}" -o "$BIN_DIR/$EXECUTABLE"
+else
+  SWIFT_FLAGS=(-c release)
+  if [ "${UNIVERSAL:-0}" = "1" ]; then
+    SWIFT_FLAGS+=(--arch arm64 --arch x86_64)
+  fi
+  echo "==> swift build ${SWIFT_FLAGS[*]}"
+  swift build "${SWIFT_FLAGS[@]}"
+  BIN_DIR="$(swift build "${SWIFT_FLAGS[@]}" --show-bin-path)"
 fi
-
-echo "==> swift build ${SWIFT_FLAGS}"
-swift build ${SWIFT_FLAGS}
-BIN_DIR="$(swift build ${SWIFT_FLAGS} --show-bin-path)"
 
 echo "==> Assembling ${APP} (${BUNDLE_ID} ${VERSION} (${BUILD_NUMBER}))"
 rm -rf "${APP}" "build/Quick Chat for ChatGPT.app" # also drop the bundle built under the old name

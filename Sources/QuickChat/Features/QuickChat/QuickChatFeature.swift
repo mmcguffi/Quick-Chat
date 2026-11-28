@@ -1,6 +1,6 @@
 import AppKit
 
-/// Quick Chat: a global shortcut (default ⌥Space, changeable) toggles a floating
+/// Quick Chat: a global shortcut (default ⇧⌘Space, changeable) toggles a floating
 /// panel running chatgpt.com, in the spirit of ChatGPT Classic's companion chat.
 ///
 /// If the shortcut is the same as ChatGPT's Show Mini shortcut, Show Mini is unbound

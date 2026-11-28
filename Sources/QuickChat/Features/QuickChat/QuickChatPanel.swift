@@ -1,23 +1,24 @@
 import AppKit
+import Carbon.HIToolbox
+import CryptoKit
 import WebKit
 
 /// Floating Quick Chat in the spirit of ChatGPT Classic's companion chat: chatgpt.com in a
 /// web view, which uses its compact layout at this width.
 @MainActor
 final class QuickChatController: NSObject {
-    private static let chatURL = URL(string: "https://chatgpt.com/")!
+    private static let chatURL = URL(string: "https://chatgpt.com/?temporary-chat=true")!
     /// OpenAI's sign-in hosts (and their subdomains): where sign-in starts from a chatgpt.com page.
     private static let openAISignInHosts = ["auth.openai.com", "auth0.openai.com"]
     /// Hidden longer than this while off ChatGPT (e.g. a help page reached from a sign-in page),
     /// the panel goes back to the chat when shown. Shorter keeps a sign-in in progress, such as
     /// while copying a code from another app.
     private static let returnToChatAfter: TimeInterval = 5 * 60
-    private static let safariUserAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
     private let log = Log.make("QuickChat")
     private var panel: QuickChatPanel?
     private var webView: WKWebView?
+    private var webCryptoSessionKey: Data?
     private var previousApp: NSRunningApplication?
     /// When the panel was last shown / last lost key, and until when a Space switch may not
     /// take its focus (see `spaceDidChange()`).
@@ -74,9 +75,8 @@ final class QuickChatController: NSObject {
             }
         }
         hiddenAt = nil
-        // Don't activate the app: activation is only a request since macOS 14, and after a
-        // Space switch macOS hands focus on to another app (Finder, the full-screen app) and the
-        // panel loses the keyboard. A non-activating panel takes key without it, like Spotlight.
+        // Give WebKit normal pointer and keyboard focus as soon as the panel opens.
+        NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(webView)
         focusComposer()
@@ -128,6 +128,7 @@ final class QuickChatController: NSObject {
               let panel, panel.isVisible, panel.isOnActiveSpace else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let panel = self.panel, panel.isVisible, !panel.isKeyWindow else { return }
+            NSApp.activate()
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(self.webView)
         }
@@ -142,20 +143,21 @@ final class QuickChatController: NSObject {
         if restoreFocus { previousApp?.activate() }
     }
 
-    /// Closes the panel and releases the web view (the sign-in session stays in the data store).
+    /// Closes the panel and discards its private web session.
     func tearDown() {
         panel?.orderOut(nil)
         webView?.stopLoading()
         panel?.contentView = nil
         panel = nil
         webView = nil
+        webCryptoSessionKey = nil
         crashReloads = []
         reloadOnShow = false
     }
 
     /// Signs out by clearing the panel's website data (cookies, storage).
     func signOut() {
-        let store = WKWebsiteDataStore.default()
+        guard let store = webView?.configuration.websiteDataStore else { return }
         store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
             MainActor.assumeIsolated {
                 self?.log.info("Cleared Quick Chat website data")
@@ -171,6 +173,9 @@ final class QuickChatController: NSObject {
         panel.onCancel = { [weak self] in self?.hide(restoreFocus: true) }
         panel.onGoBack = { [weak self] in self?.webView?.goBack() }
         panel.onGoForward = { [weak self] in self?.webView?.goForward() }
+        panel.onNewTemporaryChat = { [weak self] in
+            self?.webView?.load(URLRequest(url: Self.chatURL))
+        }
         panel.onResignKey = { [weak self] in
             self?.lostKeyAt = .now
             self?.reclaimFocusIfKept()
@@ -210,12 +215,11 @@ final class QuickChatController: NSObject {
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.addUserScript(WKUserScript(
             source: Self.noAutocorrectScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = Self.safariUserAgent
         webView.uiDelegate = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -292,6 +296,16 @@ final class QuickChatController: NSObject {
 // MARK: - WebKit delegates
 
 extension QuickChatController: WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    /// WebKit's navigation delegate SPI lets an ephemeral view use an in-memory wrapping key.
+    /// Keep it stable across navigations so WebCrypto keys remain readable for this session.
+    @objc(_webCryptoMasterKeyForWebView:)
+    func webCryptoMasterKey(for webView: WKWebView) -> Data {
+        if let webCryptoSessionKey { return webCryptoSessionKey }
+        let key = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        webCryptoSessionKey = key
+        return key
+    }
+
     /// `window.open` / target=_blank: opens in the panel, unless `opensInBrowser` sends it to the browser.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -424,6 +438,7 @@ final class QuickChatPanel: NSPanel {
     /// ⌘[ / ⌘] while the panel is key: the browsers' Back and Forward.
     var onGoBack: (() -> Void)?
     var onGoForward: (() -> Void)?
+    var onNewTemporaryChat: (() -> Void)?
 
     override func resignKey() {
         super.resignKey()
@@ -433,17 +448,7 @@ final class QuickChatPanel: NSPanel {
     /// Local key combo that calls `resetSize()` while the panel is key (default ⌘O).
     var resetSizeShortcut: Shortcut? = .commandO
     /// Local key combo that calls `toggleMaximize()` while the panel is key (default ⌘F).
-    var maximizeShortcut: Shortcut? = .commandF {
-        didSet { updateZoomTooltip() }
-    }
-
-    /// System traffic-light buttons shown in the title bar's top-left cluster (the rest stay
-    /// hidden). Red close goes through `close()` below, so it hides rather than destroys; green
-    /// zoom is rerouted to `toggleMaximize()` (see `configureZoomButton()`).
-    static let trafficLights: [NSWindow.ButtonType] = [.closeButton, .zoomButton]
-
-    /// Where the green button sits when minimize is hidden: minimize's slot, so there's no gap.
-    private var zoomButtonOrigin: NSPoint?
+    var maximizeShortcut: Shortcut? = .commandF
 
     /// The user's frame from before maximizing; non-nil while maximized. Hiding and showing
     /// keep the panel maximized; a relaunch doesn't, as the maximized frame is never autosaved.
@@ -454,7 +459,7 @@ final class QuickChatPanel: NSPanel {
 
     init(contentRect: NSRect) {
         super.init(contentRect: contentRect,
-                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                    backing: .buffered, defer: false)
         title = "ChatGPT"
         titleVisibility = .hidden
@@ -462,12 +467,11 @@ final class QuickChatPanel: NSPanel {
         // .fullScreenAuxiliary lets the panel show over another app's full-screen Space. Don't add
         // .fullScreenNone: the full-screen behaviors are mutually exclusive and it cancels
         // .fullScreenAuxiliary (issue #7). As an auxiliary window it can't go full screen itself,
-        // so the green button still only maximizes.
+        // and ⌘F maximizes it within the visible desktop.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .fullScreenDisallowsTiling]
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            standardWindowButton(button)?.isHidden = !Self.trafficLights.contains(button)
+            standardWindowButton(button)?.isHidden = true
         }
-        configureZoomButton()
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
@@ -483,43 +487,6 @@ final class QuickChatPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-
-    /// Points the green button at `toggleMaximize()` and, if minimize is hidden, slides it into
-    /// minimize's slot next to close. AppKit re-lays out the title bar buttons (resize, key
-    /// changes), so the button's frame changes are watched and the slot re-applied.
-    private func configureZoomButton() {
-        guard let zoom = standardWindowButton(.zoomButton), !zoom.isHidden else { return }
-        zoom.target = self
-        zoom.action = #selector(maximizeButtonClicked(_:))
-        updateZoomTooltip()
-
-        guard !Self.trafficLights.contains(.miniaturizeButton),
-              let mini = standardWindowButton(.miniaturizeButton) else { return }
-        zoomButtonOrigin = mini.frame.origin
-        pinZoomButton()
-        zoom.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(pinZoomButton),
-                                               name: NSView.frameDidChangeNotification, object: zoom)
-    }
-
-    /// Deferred a turn: moving the button synchronously inside AppKit's title bar layout pass
-    /// gets overwritten by the rest of that pass.
-    @objc private func pinZoomButton() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let zoomButtonOrigin = self.zoomButtonOrigin,
-                  let zoom = self.standardWindowButton(.zoomButton),
-                  zoom.frame.origin != zoomButtonOrigin else { return }
-            zoom.setFrameOrigin(zoomButtonOrigin)
-        }
-    }
-
-    private func updateZoomTooltip() {
-        var tip = isMaximized ? "Restore Size" : "Maximize"
-        if let maximizeShortcut { tip += " (\(maximizeShortcut.displayString))" }
-        standardWindowButton(.zoomButton)?.toolTip = tip
-    }
-
-    @objc private func maximizeButtonClicked(_ sender: Any?) { toggleMaximize() }
 
     /// Title bar double-click / Window ▸ Zoom toggle maximize too, instead of AppKit's own zoom.
     override func zoom(_ sender: Any?) {
@@ -551,7 +518,7 @@ final class QuickChatPanel: NSPanel {
         [.leftMouseDown, .leftMouseUp].contains(event.type) && event.clickCount == 2
     }
 
-    /// Esc (when the page doesn't handle it) hides the panel.
+    /// AppKit's cancel action also hides the panel.
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 
     /// Fills the screen's visible frame (menu bar and Dock stay visible), or goes back to the
@@ -565,7 +532,6 @@ final class QuickChatPanel: NSPanel {
             restoreFrame = frame
             setFrameAutosaveName("") // keep the user's frame as the one restored on relaunch
             setOwnFrame(visible)
-            updateZoomTooltip()
         }
     }
 
@@ -599,7 +565,6 @@ final class QuickChatPanel: NSPanel {
         restoreFrame = nil
         setFrameAutosaveName(Self.autosaveName)
         saveFrame(usingName: Self.autosaveName)
-        updateZoomTooltip()
     }
 
     /// The user moved or resized the maximized panel: that frame becomes their own.
@@ -607,10 +572,14 @@ final class QuickChatPanel: NSPanel {
         if isMaximized, !isSettingFrame { endMaximize() }
     }
 
-    /// Runs the Reset Window Size or Maximize action if `event` is its shortcut. Key repeats
-    /// are swallowed, so holding the shortcut doesn't toggle maximize over and over.
+    /// Dispatches panel shortcuts once per key press.
     private func handleLocalShortcut(_ event: NSEvent) -> Bool {
         guard let pressed = Shortcut(event: event) else { return false }
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift],
+           pressed.keyLabel == "N" {
+            if !event.isARepeat { onNewTemporaryChat?() }
+            return true
+        }
         guard pressed == resetSizeShortcut || pressed == maximizeShortcut else { return false }
         if event.isARepeat { return true }
         if pressed == resetSizeShortcut {
@@ -626,7 +595,14 @@ final class QuickChatPanel: NSPanel {
     /// Catches the panel's local shortcuts before the web view sees them. Done here rather
     /// than in `performKeyEquivalent` so combos without ⌘ (e.g. ⌥R, F5) work too.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, handleLocalShortcut(event) { return }
+        if event.type == .keyDown {
+            if event.keyCode == UInt16(kVK_Escape),
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                if !event.isARepeat { onCancel?() }
+                return
+            }
+            if handleLocalShortcut(event) { return }
+        }
         super.sendEvent(event)
     }
 

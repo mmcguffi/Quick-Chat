@@ -81,6 +81,7 @@ final class ShortcutRecorderWindow: NSObject, NSWindowDelegate {
         ("V", cmdKey | optionKey | shiftKey, "Paste and Match Style"), ("A", cmdKey, "Select All"),
         ("Z", cmdKey, "Undo"), ("Z", cmdKey | shiftKey, "Redo"), ("W", cmdKey, "Close"), ("Q", cmdKey, "Quit"),
         ("[", cmdKey, "Back"), ("]", cmdKey, "Forward"),
+        ("N", cmdKey | shiftKey, "New Temporary Chat"),
     ]
 
     /// Why `new` can't go in `field`: it's a reserved combo, or another of the three fields already has it.
@@ -180,10 +181,10 @@ final class ShortcutRecorderWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func resetToDefault() {
-        if let reason = recorder.validate?(.optionSpace) { return showRejection(reason) }
+        if let reason = recorder.validate?(.defaultToggle) { return showRejection(reason) }
         showRules()
-        recorder.shortcut = .optionSpace
-        onChange?(.optionSpace)
+        recorder.shortcut = .defaultToggle
+        onChange?(.defaultToggle)
     }
 
     @objc private func resetResetSizeToDefault() {
@@ -211,7 +212,7 @@ final class ShortcutRecorderWindow: NSObject, NSWindowDelegate {
 
 /// Focusable field that captures the next shortcut-worthy key press.
 private final class RecorderField: NSView {
-    var shortcut: Shortcut = .optionSpace { didSet { needsDisplay = true } }
+    var shortcut: Shortcut = .defaultToggle { didSet { needsDisplay = true } }
     var onRecord: ((Shortcut) -> Void)?
     var onReject: ((String) -> Void)?
     /// Extra check after the basic rules; returns why `new` isn't allowed, or nil if it is.
