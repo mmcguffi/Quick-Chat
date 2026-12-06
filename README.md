@@ -32,7 +32,7 @@ If Quick Chat is already installed, back it up before running `make install`. Yo
 | ⌘O | Reset the window size. |
 | ⌘[ or ⌘] | Go back or forward within the panel. |
 
-The panel is resizable and remembers its position and size. Quick Chat can run alongside the ChatGPT desktop app or on its own.
+Drag the thin top strip or hold **⇧⌘** and drag inside the panel to move it. The panel is resizable and remembers its position and size. Quick Chat can run alongside the ChatGPT desktop app or on its own.
 
 ## Sign-in and privacy
 

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CoreGraphics
 import CryptoKit
 import WebKit
 
@@ -184,13 +185,16 @@ final class QuickChatController: NSObject {
         panel.resetSizeShortcut = resetSizeShortcut
         panel.maximizeShortcut = maximizeShortcut
 
-        let header = DraggableView() // drag strip under the transparent title bar
+        let header = DraggableView()
         let webView = makeWebView()
         let stack = NSStackView(views: [header, webView])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.edgeInsets = NSEdgeInsets()
-        header.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        stack.wantsLayer = true
+        stack.layer?.cornerRadius = 10
+        stack.layer?.masksToBounds = true
+        header.heightAnchor.constraint(equalToConstant: 12).isActive = true
         panel.contentView = stack
 
         if !panel.setFrameUsingName(QuickChatPanel.autosaveName) {
@@ -219,6 +223,8 @@ final class QuickChatController: NSObject {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.addUserScript(WKUserScript(
             source: Self.noAutocorrectScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.compactChatScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = self
         webView.navigationDelegate = self
@@ -244,6 +250,40 @@ final class QuickChatController: NSObject {
       apply();
     })();
     """
+
+    /// Streamlines the empty chat screen while leaving chat content and sign-in dialogs intact.
+    private static let compactChatScript = #"""
+    (() => {
+      if (location.hostname !== 'chatgpt.com') return;
+      const marker = 'data-quick-chat-hide';
+      const style = document.createElement('style');
+      style.textContent = `[${marker}] { display: none !important; }`;
+      document.head.append(style);
+      const greeting = /^(What are you working on\?|Where should we begin\?|How can I help\?)/;
+      const apply = () => {
+        const hidden = new Set();
+        if (location.pathname === '/') {
+          for (const element of document.querySelectorAll('footer h1, footer #trends, footer aside, header button')) {
+            if (element.closest('[role="dialog"], dialog')) continue;
+            const text = element.textContent.trim();
+            if (element.id === 'trends' ||
+                (element.matches('h1') && greeting.test(text)) ||
+                (element.matches('aside') && /^You[’']ll get smarter responses/.test(text)) ||
+                (element.matches('button') && text === 'Sign up for free')) {
+              hidden.add(element);
+            }
+          }
+        }
+        for (const element of document.querySelectorAll(`[${marker}]`)) {
+          if (!hidden.has(element)) element.removeAttribute(marker);
+        }
+        for (const element of hidden) element.setAttribute(marker, '');
+      };
+      new MutationObserver(apply).observe(document.body, { childList: true, subtree: true });
+      window.addEventListener('popstate', apply);
+      apply();
+    })();
+    """#
 
     private func focusComposer() {
         // Best effort: chatgpt.com's composer is a contenteditable #prompt-textarea.
@@ -459,26 +499,23 @@ final class QuickChatPanel: NSPanel {
 
     init(contentRect: NSRect) {
         super.init(contentRect: contentRect,
-                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                   styleMask: [.borderless, .resizable],
                    backing: .buffered, defer: false)
         title = "ChatGPT"
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
         // .fullScreenAuxiliary lets the panel show over another app's full-screen Space. Don't add
         // .fullScreenNone: the full-screen behaviors are mutually exclusive and it cancels
         // .fullScreenAuxiliary (issue #7). As an auxiliary window it can't go full screen itself,
         // and ⌘F maximizes it within the visible desktop.
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .fullScreenDisallowsTiling]
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            standardWindowButton(button)?.isHidden = true
-        }
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = false
         minSize = NSSize(width: 400, height: 400)
-        backgroundColor = .windowBackgroundColor
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(frameDidChange),
                                                    name: name, object: self)
@@ -487,6 +524,15 @@ final class QuickChatPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // Easy Move+Resize needs a window from a system-wide hit test before it can move it.
+        // During its configured chord, resolve the panel without waiting for WebKit.
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue))
+        if Self.isMoveChord(modifiers) { return self }
+        return super.accessibilityHitTest(point)
+    }
 
     /// Title bar double-click / Window ▸ Zoom toggle maximize too, instead of AppKit's own zoom.
     override func zoom(_ sender: Any?) {
@@ -595,6 +641,11 @@ final class QuickChatPanel: NSPanel {
     /// Catches the panel's local shortcuts before the web view sees them. Done here rather
     /// than in `performKeyEquivalent` so combos without ⌘ (e.g. ⌥R, F5) work too.
     override func sendEvent(_ event: NSEvent) {
+        // Handle the gesture locally when no window manager has intercepted it.
+        if event.type == .leftMouseDown, Self.isMoveChord(event.modifierFlags) {
+            performDrag(with: event)
+            return
+        }
         if event.type == .keyDown {
             if event.keyCode == UInt16(kVK_Escape),
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
@@ -604,6 +655,10 @@ final class QuickChatPanel: NSPanel {
             if handleLocalShortcut(event) { return }
         }
         super.sendEvent(event)
+    }
+
+    private nonisolated static func isMoveChord(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        modifiers.intersection([.command, .control, .option, .shift]) == [.command, .shift]
     }
 
     override func close() { onCancel?() }
@@ -628,13 +683,16 @@ final class QuickChatPanel: NSPanel {
 
 /// Header strip that drags the window; a double-click on it acts like one on the title bar.
 private final class DraggableView: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2, let panel = window as? QuickChatPanel {
             panel.titleBarDoubleClicked(event)
             return
         }
-        super.mouseDown(with: event)
+        window?.performDrag(with: event)
     }
 }

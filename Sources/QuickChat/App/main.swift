@@ -7,11 +7,12 @@ MainActor.assumeIsolated {
     }
     // Opens Quick Chat panel without enabling any feature (no keymap changes).
     if ProcessInfo.processInfo.environment["QUICKCHAT_DEBUG"] == "panel" {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
         EditMenu.install()
         let chat = QuickChatController()
         DispatchQueue.main.async { chat.show() }
-        NSApplication.shared.setActivationPolicy(.accessory)
-        withExtendedLifetime(chat) { NSApplication.shared.run() }
+        withExtendedLifetime(chat) { app.run() }
     }
     #endif
 
