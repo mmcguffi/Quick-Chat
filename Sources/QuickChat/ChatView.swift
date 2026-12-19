@@ -146,23 +146,22 @@ struct ChatView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, chat.browsable.isEmpty ? 4 : 8)
                 .padding(.bottom, 10)
-            let chosen = chat.browsed != nil && !chat.browsesNewChat
-            let movable = chat.canMove && chosen
-            if chosen {
+            if !chat.browsable.isEmpty {
                 hairline
+                // New Chat has no use for these. They stay in place, so nothing moves when it is selected.
                 VStack(spacing: 0) {
-                    if movable {
+                    if chat.canMove {
                         sidebarAction("Move to T3 Code", keys: "⌘T") { chat.moveToT3() }
                             .help("Keep this chat as a T3 Code thread (⌘T)")
                             .disabled(chat.busy)
                     }
-                    if chosen {
-                        sidebarAction("Delete Chat", keys: "⌘⌫") { chat.deleteBrowsed() }
-                            .help("Delete the selected chat permanently (⌘⌫)")
-                            .disabled(chat.busy && chat.browsesOpenChat)
-                    }
+                    sidebarAction("Delete Chat", keys: "⌘⌫") { chat.deleteBrowsed() }
+                        .help("Delete the selected chat permanently (⌘⌫)")
+                        .disabled(chat.busy && chat.browsesOpenChat)
                 }
                 .padding(.vertical, 5)
+                .opacity(chat.browsesNewChat ? 0.75 : 1)
+                .disabled(chat.browsesNewChat)
             }
         }
         .frame(width: Self.sidebarWidth - 1)
