@@ -22,6 +22,8 @@ final class T3Session {
     private var turn: Turn?
     /// The run that is waiting for the user to answer a question.
     private var question: String?
+    /// The user stopped the reply, maybe before T3 had started it.
+    private var stopRequested = false
     private(set) var hasMessages = false
     private var failed = false
     /// Nothing was said here yet, so a new chat can use it.
@@ -108,6 +110,7 @@ final class T3Session {
     /// Sends a message and follows the reply, passing on its text so far each time more arrives.
     func send(_ prompt: String, to choice: ModelChoice,
               onText: @escaping (String) -> Void) async throws -> Reply {
+        stopRequested = false
         warmUp(choice)
         try await starting?.value
         guard server.isRunning else {
@@ -125,6 +128,8 @@ final class T3Session {
             selection = wanted
         }
 
+        // Stopped while the backend was starting, so nothing has been sent yet.
+        guard !stopRequested else { throw CancellationError() }
         let message = T3Server.id()
         turn = Turn(message: message, run: question, onText: onText)
         do {
@@ -154,6 +159,21 @@ final class T3Session {
         }
     }
 
+    /// Ends the current reply, or the next one if T3 hasn't started it yet.
+    func stop() {
+        stopRequested = true
+        interrupt()
+    }
+
+    private func interrupt() {
+        guard stopRequested, let run = turn?.run, let connection else { return }
+        Task {
+            try? await connection.call("dispatchCommand", [
+                "type": "run.interrupt", "commandId": T3Server.id(), "threadId": thread, "runId": run,
+            ])
+        }
+    }
+
     // MARK: Following a reply
 
     private struct Turn {
@@ -179,7 +199,10 @@ final class T3Session {
         switch event {
         case "run.created", "run.updated":
             guard let run = payload["id"] as? String, let status = payload["status"] as? String else { return }
-            if payload["userMessageId"] as? String == turn?.message { turn?.run = run }
+            if payload["userMessageId"] as? String == turn?.message, turn?.run != run {
+                turn?.run = run
+                interrupt()
+            }
             guard run == turn?.run else { return }
             if ["completed", "failed", "cancelled", "interrupted", "rolled_back"].contains(status) { finish(status) }
         case "message.updated":

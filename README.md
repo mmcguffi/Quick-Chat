@@ -2,6 +2,10 @@
 
 A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** or a click outside it to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Highlight text in the conversation and click **Quote** to reply to just that part.
 
+While a reply is being written, the send button turns into a red stop button. Click it or press **⌘.** to end the reply and keep what has arrived.
+
+The message box shows Markdown as you type or paste it, like T3 Code’s: quotes get a bar, code blocks get a box with colored code, and marks such as `**` hide until the cursor is next to them. The text you send stays exactly as you wrote it. Inside a code block, **Return** adds a line, and **⌘Return** sends from anywhere.
+
 Click the model button or press **⌘K** to choose the model and thinking level together. The list covers every provider that is enabled and signed in, such as Claude and Codex. From the keyboard, type to search, press **Return** to pick the model, then use the arrow keys for its thinking level. You can switch models during a chat.
 
 Models with a faster setting, such as Claude Opus 5.5, Claude Opus 5 and the GPT models, show **Fast Mode** under their thinking levels. Click it or press **⌘F** anywhere in the panel. A bolt on the model button shows that it is on. It starts off and is remembered for each model, because faster replies cost more: Claude takes them from your [usage credits](https://code.claude.com/docs/en/fast-mode), not your plan, and GPT models use up your plan sooner.
@@ -24,4 +28,4 @@ See [INSTALL.md](INSTALL.md).
 
 ## License
 
-[MIT](LICENSE). Quick Chat is a separate project from T3 Code and isn’t made by its team. [THIRD-PARTY.md](THIRD-PARTY.md) covers the two icons it borrows.
+[MIT](LICENSE). Quick Chat is a separate project from T3 Code and isn’t made by its team. [THIRD-PARTY.md](THIRD-PARTY.md) covers what it borrows.

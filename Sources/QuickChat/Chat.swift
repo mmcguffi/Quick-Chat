@@ -9,6 +9,8 @@ final class Chat: ObservableObject {
         /// Such as "6.2 Sol → Opus 5.5", when this message went to a different model or level.
         var change: String?
         var seconds: Int?
+        /// The user ended this reply early.
+        var stopped = false
         var blocks: [MarkdownView.Block] = []
     }
 
@@ -40,6 +42,8 @@ final class Chat: ObservableObject {
     @Published var draftGrowth: CGFloat = 0
     @Published private(set) var messages: [Message] = []
     @Published private(set) var busy = false
+    /// The user stopped the reply and T3 is ending it.
+    @Published private(set) var stopping = false
     @Published private(set) var error: String?
     /// Busy turning a chat into a T3 Code thread.
     @Published private(set) var moving = false
@@ -93,7 +97,8 @@ final class Chat: ObservableObject {
     private var openChat: KeptChat? {
         guard !messages.isEmpty else { return nil }
         let lines = messages.map {
-            KeptChat.Line(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds)
+            KeptChat.Line(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
+                          stopped: $0.stopped ? true : nil)
         }
         return KeptChat(id: current, model: lastUsed?.model.id, effort: lastUsed?.effort?.id, lines: lines,
                         lastUsed: .now, fast: lastUsed?.fast)
@@ -108,6 +113,10 @@ final class Chat: ObservableObject {
     /// The reply's text so far, and the task that brings it on screen.
     private var arrived = ""
     private var writing: Task<Void, Never>?
+    /// Ends the backend if T3 doesn't stop a reply in time.
+    private var givingUp: Task<Void, Never>?
+    /// When the last reply was stopped.
+    private(set) var stoppedAt = Date.distantPast
     private var lastUsed: ModelChoice?
     private var hiddenAt: Date?
     private var timer: Task<Void, Never>?
@@ -333,7 +342,7 @@ final class Chat: ObservableObject {
     private static func messages(in chat: KeptChat) -> [Message] {
         chat.lines.map {
             Message(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
-                    blocks: $0.fromUser ? [] : MarkdownView.parse($0.text))
+                    stopped: $0.stopped == true, blocks: MarkdownView.parse($0.text, typed: $0.fromUser))
         }
     }
 
@@ -551,19 +560,19 @@ final class Chat: ObservableObject {
         draft = (written.isEmpty ? "" : written + "\n\n") + quoted + "\n\n"
     }
 
-    /// Splits a sent message into its quotes and the text around them.
-    static func parts(of text: String) -> [(text: String, quoted: Bool)] {
-        var parts: [(text: String, quoted: Bool)] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let quoted = line == ">" || line.hasPrefix("> ")
-            let content = quoted ? String(line.dropFirst(2)) : String(line)
-            if let last = parts.last, last.quoted == quoted {
-                parts[parts.count - 1].text += "\n" + content
-            } else {
-                parts.append((content, quoted))
-            }
+    /// Ends the current reply and keeps what has arrived of it.
+    func stop() {
+        guard busy, !moving, !stopping, let session else { return }
+        stopping = true
+        stoppedAt = .now
+        session.stop()
+        givingUp = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(10))
+                // Ending the backend ends the reply too. The next message starts a new one.
+                if let self, self.session === session { close() }
+            } catch {}
         }
-        return parts.map { ($0.text.trimmingCharacters(in: .newlines), $0.quoted) }.filter { !$0.0.isEmpty }
     }
 
     func send() {
@@ -575,15 +584,20 @@ final class Chat: ObservableObject {
         let started = Date()
         error = nil
         draft = ""
-        messages.append(Message(text: prompt, fromUser: true, change: change(to: choice)))
+        messages.append(Message(text: prompt, fromUser: true, change: change(to: choice),
+                                blocks: MarkdownView.parse(prompt, typed: true)))
         lastUsed = choice
         save()
         busy = true
         Task {
             defer {
                 busy = false
+                stopping = false
+                givingUp?.cancel()
                 save()
                 renewSession()
+                // Stopping can end the backend too.
+                warmUp()
                 resetIfExpired()
             }
             do {
@@ -591,9 +605,8 @@ final class Chat: ObservableObject {
                 session = active
                 let earlier = active.hasMessages ? [] : messages.dropLast().map { ($0.text, $0.fromUser) }
                 var reply: Message.ID?
-                let result = try await active.send(KeptChat.prompt(prompt, after: earlier),
-                                                   to: choice) { [weak self] text in
-                    guard let self, !text.isEmpty || reply != nil else { return }
+                @MainActor func update(_ text: String) {
+                    guard !text.isEmpty || reply != nil else { return }
                     if reply == nil {
                         let message = Message(text: "", fromUser: false)
                         reply = message.id
@@ -601,19 +614,31 @@ final class Chat: ObservableObject {
                     }
                     if let reply { show(text, in: reply) }
                 }
+                let result = try await active.send(KeptChat.prompt(prompt, after: earlier), to: choice) { text in
+                    // The text stays as it was when the user stopped it.
+                    if !self.stopping { update(text) }
+                }
+                // It finished before it could be stopped.
+                if stopping, result.status == "completed" { update(result.reply ?? "") }
                 let seconds = Int(Date().timeIntervalSince(started).rounded())
                 await writing?.value
-                if let index = messages.firstIndex(where: { $0.id == reply }) { messages[index].seconds = seconds }
-                if result.status == "waiting" {
+                let stopped = stopping && result.status != "completed"
+                if let index = messages.firstIndex(where: { $0.id == reply }) {
+                    messages[index].seconds = seconds
+                    messages[index].stopped = stopped
+                }
+                if stopped {
+                    if reply == nil { error = "Stopped before the reply began." }
+                } else if result.status == "waiting" {
                     error = "T3 is waiting for your answer. Send a follow-up below."
                 } else if result.status != "completed" {
                     error = result.error ?? "The T3 run ended with status \(result.status)."
                 }
             } catch {
-                self.error = error.localizedDescription
-                draft = prompt
+                if !stopping { self.error = error.localizedDescription }
+                draft = prompt + (draft.isEmpty ? "" : "\n\n" + draft)
                 // Nothing was sent, so the next try can start over with a new backend.
-                if session?.hasMessages != true { close() }
+                if !stopping, session?.hasMessages != true { close() }
                 messages.removeLast()
                 lastUsed = previous
             }

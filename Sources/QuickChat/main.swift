@@ -9,6 +9,8 @@ final class ChatPanel: NSPanel {
     var hidePanel: (() -> Void)?
     var chooseModel: (() -> Void)?
     var toggleFast: (() -> Void)?
+    var stopReply: (() -> Void)?
+    var sendMessage: (() -> Void)?
     var navigate: ((_ key: Int, _ shift: Bool, _ isRepeat: Bool) -> Bool)?
     var showSettings: (() -> Void)?
     var newChat: (() -> Void)?
@@ -36,6 +38,14 @@ final class ChatPanel: NSPanel {
             }
             if key == "f" && modifiers == .command {
                 if !event.isARepeat { toggleFast?() }
+                return
+            }
+            if key == "." && modifiers == .command {
+                stopReply?()
+                return
+            }
+            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)) && modifiers == .command {
+                if !event.isARepeat { sendMessage?() }
                 return
             }
             if modifiers.isSubset(of: .shift),
@@ -105,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         terminationSignal = source
 
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -204,6 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // The model button is out of use beside the sidebar.
                 if let chat = self?.chat, !chat.browsing { chat.toggleFast() }
             }
+            window.stopReply = { [weak self] in self?.chat.stop() }
+            window.sendMessage = { [weak self] in
+                if let chat = self?.chat, !chat.browsing, !chat.picking { chat.send() }
+            }
             window.navigate = { [weak self] key, shift, isRepeat in
                 guard let chat = self?.chat else { return false }
                 if chat.browsing {
@@ -223,8 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return true
                 }
                 if shift, !chat.picking, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key),
-                   let text = self?.panel?.firstResponder as? NSTextView {
-                    text.insertNewlineIgnoringFieldEditor(nil)
+                   let composer = self?.panel?.firstResponder as? ComposerView {
+                    composer.addLine()
                     return true
                 }
                 guard chat.picking, !shift else { return false }
@@ -343,6 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         add("Open Quick Chat", #selector(openPanel), to: menu, key: " ", [.command, .shift])
         add("New Chat", #selector(startNewChat), to: menu, key: "n").isEnabled = !chat.busy
+        if chat.busy, !chat.moving { add("Stop Reply", #selector(stopReply), to: menu, key: ".").isEnabled = !chat.stopping }
         add("Choose Model…", #selector(chooseModel), to: menu, key: "k")
         add("Models and Accounts…", #selector(manageModels), to: menu)
         if chat.browsing, chat.canMove {
@@ -405,6 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func moveToT3() { chat.moveToT3() }
 
+    @objc private func stopReply() { chat.stop() }
+
     @objc private func manageModels() {
         hide()
         modelSettings.open()
@@ -448,6 +467,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         panel?.orderOut(nil)
+        // Lets go of highlighted text, so the message box is ready next time.
+        panel?.makeFirstResponder(nil)
         chat.hide()
     }
 }

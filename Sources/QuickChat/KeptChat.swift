@@ -7,6 +7,7 @@ struct KeptChat: Codable, Identifiable {
         let fromUser: Bool
         let change: String?
         let seconds: Int?
+        var stopped: Bool?
     }
 
     static let limit = 20

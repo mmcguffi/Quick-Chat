@@ -1,6 +1,6 @@
 # Third-party notices
 
-The Claude and Codex icon shapes in `Sources/QuickChat/ProviderIcon.swift` come from [T3 Code](https://github.com/pingdotgg/t3code), used under this license. The marks belong to Anthropic and OpenAI.
+The Claude and Codex icon shapes in `Sources/QuickChat/ProviderIcon.swift` come from [T3 Code](https://github.com/pingdotgg/t3code), used under this license. The marks belong to Anthropic and OpenAI. The sizes and spacing of Markdown in `MarkdownView.swift` and `Composer.swift` follow T3 Code’s styles, under the same license.
 
 ```text
 

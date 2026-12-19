@@ -1,10 +1,9 @@
 import SwiftUI
 
 struct ChatView: View {
-    private enum Field { case composer, search }
-
     @ObservedObject var chat: Chat
-    @FocusState private var focus: Field?
+    @FocusState private var searching: Bool
+    @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
 
     /// Text highlighted in the conversation, with its first and last lines in the panel's coordinates.
@@ -15,7 +14,6 @@ struct ChatView: View {
     }
 
     static let sidebarWidth: CGFloat = 200
-    private static let lineHeight: CGFloat = 22
 
     private let shape = RoundedRectangle(cornerRadius: Glass.radius, style: .continuous)
     private var previewing: Bool { chat.browsing && !chat.preview.isEmpty }
@@ -47,16 +45,17 @@ struct ChatView: View {
                 .allowsHitTesting(false)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            claimFocus()
+            // The click that brought the panel back may also have started highlighting text.
+            DispatchQueue.main.async {
+                let text = NSApp.windows.first { $0 is ChatPanel }?.firstResponder as? NSTextView
+                if text == nil || text?.isEditable == true { claimFocus() }
+            }
         }
         // At launch the panel becomes key before this view can hear about it.
         .onAppear(perform: claimFocus)
-        .onChange(of: chat.picking) { focus = chat.picking ? .search : .composer }
+        .onChange(of: chat.picking) { claimFocus() }
         .onChange(of: chat.browsing) { claimFocus() }
-        .onChange(of: focus) {
-            if focus != nil { selection = nil }
-            if focus == .composer && chat.picking { chat.closePicker() }
-        }
+        .onChange(of: searching) { if searching { selection = nil } }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
         // Posted once the highlighting is finished, not while dragging.
@@ -94,14 +93,18 @@ struct ChatView: View {
     private func claimFocus() {
         selection = nil
         // Setting the same value again does nothing, so clear it and let the field settle first.
-        focus = nil
-        DispatchQueue.main.async { focus = chat.browsing ? nil : chat.picking ? .search : .composer }
+        searching = false
+        DispatchQueue.main.async {
+            if chat.picking { searching = true }
+            else if chat.browsing { NSApp.windows.first { $0 is ChatPanel }?.makeFirstResponder(nil) }
+            else { composerHandle.focus() }
+        }
     }
 
     /// Only text being read can be quoted, not what is being typed.
     private static func selection(in view: NSTextView) -> Selection? {
         let range = view.selectedRange()
-        guard !view.isEditable, range.length > 0, let window = view.window, window.firstResponder === view,
+        guard !view.isEditable, !(view is ComposerView), range.length > 0, let window = view.window, window.firstResponder === view,
               let content = window.contentView else { return nil }
         let text = (view.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -115,15 +118,7 @@ struct ChatView: View {
 
     private func quote(_ text: String) {
         chat.quote(text)
-        selection = nil
-        focus = .composer
-        // Focusing a field selects everything in it, and typing would then replace the quote.
-        DispatchQueue.main.async {
-            guard let editor = NSApp.windows.first(where: { $0 is ChatPanel })?.firstResponder as? NSTextView,
-                  editor.isEditable else { return }
-            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-            editor.scrollRangeToVisible(editor.selectedRange())
-        }
+        claimFocus()
     }
 
     private var hairline: some View {
@@ -240,7 +235,7 @@ struct ChatView: View {
                     if chat.busy && !aside {
                         HStack(spacing: 8) {
                             ProviderIcon(provider: chat.answering.provider, name: chat.answering.providerName)
-                            ShimmerText(text: chat.moving ? "Moving to T3 Code" : messages.last?.fromUser == false ? "Writing" : "Thinking")
+                            ShimmerText(text: chat.moving ? "Moving to T3 Code" : chat.stopping ? "Stopping" : messages.last?.fromUser == false ? "Writing" : "Thinking")
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -297,25 +292,7 @@ struct ChatView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 7) {
-                    let parts = Chat.parts(of: message.text)
-                    ForEach(parts.indices, id: \.self) { index in
-                        if parts[index].quoted {
-                            Text(parts[index].text)
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, 10)
-                                .overlay(alignment: .leading) {
-                                    Rectangle().fill(Color.primary.opacity(0.35)).frame(width: 2)
-                                }
-                        } else {
-                            Text(parts[index].text)
-                        }
-                    }
-                }
-                    .font(.system(size: 14))
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                MarkdownView(blocks: message.blocks, typed: true)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -331,20 +308,21 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Message", text: $chat.draft, prompt: Text(" "), axis: .vertical)
-                .lineLimit(1...8)
-                .textFieldStyle(.plain)
+            Composer(text: $chat.draft, handle: composerHandle, onFocus: {
+                // AppKit can report this in the middle of a view update.
+                DispatchQueue.main.async {
+                    selection = nil
+                    if chat.picking, !searching { chat.closePicker() }
+                }
+            }, onSend: { chat.send() })
                 .placeholder(aside ? (chat.moving ? "Moving to T3 Code…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
                                  : chat.browsesOpenChat ? "Press Return to keep chatting…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
                              shown: chat.draft.isEmpty)
                 .font(.system(size: 16))
-                .focused($focus, equals: .composer)
-                .onSubmit { chat.send() }
-                .frame(minHeight: Self.lineHeight)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    chat.draftGrowth = max(0, $0 - Self.lineHeight)
+                    chat.draftGrowth = max(0, $0 - Composer.lineHeight)
                 }
                 .padding(.horizontal, 8)
 
@@ -369,18 +347,37 @@ struct ChatView: View {
                 .help("Choose model and thinking level (⌘K)")
 
                 Spacer(minLength: 0)
-                Button { chat.send() } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(canSend ? Color.black : .secondary)
-                        .frame(width: 30, height: 30)
-                        .background(canSend ? Color.white.opacity(0.92) : Color.primary.opacity(0.10), in: Circle())
-                        .contentShape(Circle())
+                if chat.busy && !chat.moving {
+                    Button { chat.stop() } label: {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(.white)
+                            .frame(width: 10, height: 10)
+                            .frame(width: 30, height: 30)
+                            .background(Color(red: 0.90, green: 0.28, blue: 0.30), in: Circle())
+                            .opacity(chat.stopping ? 0.5 : 1)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(chat.stopping ? "Stopping" : "Stop")
+                    .help(chat.stopping ? "Stopping…" : "Stop this reply (⌘.)")
+                    .disabled(chat.stopping)
+                } else {
+                    Button {
+                        // A second click on Stop lands here once the reply has ended.
+                        if Date.now.timeIntervalSince(chat.stoppedAt) > 1 { chat.send() }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(canSend ? Color.black : .secondary)
+                            .frame(width: 30, height: 30)
+                            .background(canSend ? Color.white.opacity(0.92) : Color.primary.opacity(0.10), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Send")
+                    .help("Send (↩)")
+                    .disabled(!canSend)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Send")
-                .help("Send (↩)")
-                .disabled(!canSend)
             }
             .frame(height: 30)
         }
@@ -404,7 +401,7 @@ struct ChatView: View {
                         .textFieldStyle(.plain)
                         .placeholder("Search models…", shown: chat.query.isEmpty)
                         .font(.system(size: 13))
-                        .focused($focus, equals: .search)
+                        .focused($searching)
                         .onSubmit { chat.confirm() }
                 }
                 .padding(.horizontal, 14)
@@ -687,7 +684,7 @@ private struct Reply: View {
             HStack(spacing: 4) {
                 CopyButton(text: message.text, label: "Copy message")
                 if let seconds = message.seconds {
-                    Text("Worked for " + (seconds < 60 ? "\(max(seconds, 1))s" : "\(seconds / 60)m \(seconds % 60)s"))
+                    Text((message.stopped ? "Stopped after " : "Worked for ") + (seconds < 60 ? "\(max(seconds, 1))s" : "\(seconds / 60)m \(seconds % 60)s"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
