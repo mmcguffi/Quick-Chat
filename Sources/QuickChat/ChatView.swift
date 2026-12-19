@@ -142,7 +142,15 @@ struct ChatView: View {
             .padding(.leading, 18)
             .padding(.trailing, 8)
             .padding(.top, 8)
-            recentList
+            if !chat.browsable.isEmpty { recentList }
+            Text(keepingHint)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.42))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.top, chat.browsable.isEmpty ? 4 : 8)
+                .padding(.bottom, 10)
             let chosen = chat.browsed != nil && !chat.browsesNewChat
             let movable = chat.canMove && chosen
             if chosen {
@@ -163,6 +171,7 @@ struct ChatView: View {
             }
         }
         .frame(width: Self.sidebarWidth - 1)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.black.opacity(0.12))
     }
 
@@ -209,12 +218,6 @@ struct ChatView: View {
                         }
                         .disabled(chat.busy && !open)
                     }
-                    Text(keepingHint)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, chat.browsable.isEmpty ? 0 : 10)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
