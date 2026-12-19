@@ -106,7 +106,8 @@ struct ChatView: View {
         let range = view.selectedRange()
         guard !view.isEditable, !(view is ComposerView), range.length > 0, let window = view.window, window.firstResponder === view,
               let content = window.contentView else { return nil }
-        let text = (view.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = ((view as? MessageTextView)?.highlighted ?? (view.string as NSString).substring(with: range))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         func frame(of range: NSRange) -> CGRect {
             let onScreen = view.firstRect(forCharacterRange: range, actualRange: nil)
@@ -291,7 +292,7 @@ struct ChatView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                MarkdownView(blocks: message.blocks, typed: true)
+                MessageText(content: message.content, hugs: true)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -679,7 +680,7 @@ private struct Reply: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MarkdownView(blocks: message.blocks)
+            MessageText(content: message.content)
             HStack(spacing: 4) {
                 CopyButton(text: message.text, label: "Copy message")
                 if let seconds = message.seconds {

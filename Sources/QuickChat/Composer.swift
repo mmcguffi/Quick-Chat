@@ -100,7 +100,7 @@ final class ComposerView: NSTextView {
 
     fileprivate static func make() -> ComposerView {
         let storage = NSTextStorage()
-        let layout = ComposerLayout()
+        let layout = BlockLayout()
         let container = NSTextContainer(size: NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
@@ -255,7 +255,7 @@ final class ComposerView: NSTextView {
     }
 
     private func applyStyles() {
-        guard let textStorage, let layout = layoutManager as? ComposerLayout else { return }
+        guard let textStorage, let layout = layoutManager as? BlockLayout else { return }
         textStorage.beginEditing()
         textStorage.setAttributes(Self.plain, range: NSRange(location: 0, length: textStorage.length))
         for line in markup.lines { style(line, in: textStorage) }
@@ -269,8 +269,9 @@ final class ComposerView: NSTextView {
             }
         }
         textStorage.endEditing()
-        layout.quotes = markup.quotes
-        layout.codeBlocks = markup.codeBlocks.map { ($0.range, $0.language == nil && !isOn($0.opening)) }
+        layout.decorations = markup.quotes.map { Decoration(kind: .bar, range: $0) } + markup.codeBlocks.map {
+            Decoration(kind: .box(label: $0.language == nil && !isOn($0.opening) ? "text" : nil, inset: 2.5), range: $0.range)
+        }
         needsDisplay = true
         matchTyping()
     }
@@ -310,7 +311,7 @@ final class ComposerView: NSTextView {
         switch span.kind {
         case .code:
             storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: font.pointSize * 0.9, weight: .regular),
-                                   .backgroundColor: NSColor.white.withAlphaComponent(0.12)], range: inner)
+                                   .codeSpan: true], range: inner)
         case .bold: storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: inner)
         case .italic: storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask), range: inner)
         case .strike: storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: inner)
@@ -351,51 +352,6 @@ final class ComposerView: NSTextView {
         default: break
         }
         typingAttributes = attributes
-    }
-}
-
-/// Draws what stands behind the text: a bar beside quotes and a box around code.
-private final class ComposerLayout: NSLayoutManager {
-    var quotes: [NSRange] = []
-    /// Each block's lines, and whether to label it as plain text.
-    var codeBlocks: [(range: NSRange, plain: Bool)] = []
-
-    override func drawBackground(forGlyphRange shown: NSRange, at origin: NSPoint) {
-        for block in codeBlocks {
-            guard let area = area(of: block.range) else { continue }
-            let box = NSBezierPath(roundedRect: area.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 2.5), xRadius: 8, yRadius: 8)
-            NSColor.black.withAlphaComponent(0.30).setFill()
-            box.fill()
-            NSColor.white.withAlphaComponent(0.09).setStroke()
-            box.stroke()
-            if block.plain {
-                ("text" as NSString).draw(at: NSPoint(x: origin.x + 12, y: origin.y + area.minY + 8), withAttributes: [
-                    .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.55),
-                ])
-            }
-        }
-        for quote in quotes {
-            guard let area = area(of: quote) else { continue }
-            NSColor.white.withAlphaComponent(0.35).setFill()
-            NSRect(x: origin.x, y: origin.y + area.minY + 1, width: 2, height: area.height - 2).fill()
-        }
-        super.drawBackground(forGlyphRange: shown, at: origin)
-    }
-
-    private func area(of range: NSRange) -> NSRect? {
-        guard let container = textContainers.first, let length = textStorage?.length, NSMaxRange(range) <= length else { return nil }
-        var area: NSRect?
-        if range.length > 0 {
-            enumerateLineFragments(forGlyphRange: glyphRange(forCharacterRange: range, actualCharacterRange: nil)) { line, _, _, _, _ in
-                area = area?.union(line) ?? line
-            }
-        }
-        // An empty last line has no characters of its own.
-        if NSMaxRange(range) == length, extraLineFragmentTextContainer != nil, range.length == 0 || textStorage?.string.hasSuffix("\n") == true {
-            area = area?.union(extraLineFragmentRect) ?? extraLineFragmentRect
-        }
-        return area.map { NSRect(x: 0, y: $0.minY, width: container.size.width, height: $0.height) }
     }
 }
 

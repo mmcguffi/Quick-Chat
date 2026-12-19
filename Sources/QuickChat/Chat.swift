@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 final class Chat: ObservableObject {
-    struct Message: Identifiable {
+    @MainActor struct Message: Identifiable {
         let id = UUID()
         var text: String
         let fromUser: Bool
@@ -11,7 +11,7 @@ final class Chat: ObservableObject {
         var seconds: Int?
         /// The user ended this reply early.
         var stopped = false
-        var blocks: [MarkdownView.Block] = []
+        var content = RichText.empty
     }
 
     enum PickerColumn { case models, efforts }
@@ -349,7 +349,7 @@ final class Chat: ObservableObject {
     private static func messages(in chat: KeptChat) -> [Message] {
         chat.lines.map {
             Message(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
-                    stopped: $0.stopped == true, blocks: MarkdownView.parse($0.text, typed: $0.fromUser))
+                    stopped: $0.stopped == true, content: RichText($0.text, typed: $0.fromUser))
         }
     }
 
@@ -552,7 +552,7 @@ final class Chat: ObservableObject {
                 let next = arrived.hasPrefix(shown)
                     ? String(arrived.prefix(shown.count + max(12, (arrived.count - shown.count) / 4))) : arrived
                 messages[index].text = next
-                messages[index].blocks = MarkdownView.parse(next)
+                messages[index].content = RichText(next, growing: messages[index].content)
                 try? await Task.sleep(for: .milliseconds(33))
             }
             writing = nil
@@ -592,7 +592,7 @@ final class Chat: ObservableObject {
         error = nil
         draft = ""
         messages.append(Message(text: prompt, fromUser: true, change: change(to: choice),
-                                blocks: MarkdownView.parse(prompt, typed: true)))
+                                content: RichText(prompt, typed: true)))
         lastUsed = choice
         save()
         busy = true

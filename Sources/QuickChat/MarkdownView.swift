@@ -1,151 +1,299 @@
 import SwiftUI
 
-/// Renders a message's Markdown blocks, spaced and styled like T3 Code's. SwiftUI's own Text only formats
-/// inline styles.
-struct MarkdownView: View {
-    enum Kind: Equatable {
+/// A message's Markdown as styled text, with the spacing T3 Code uses.
+@MainActor
+final class RichText {
+    private enum Kind: Equatable {
         case paragraph, rule
         case heading(Int)
         case code(String?)
         case item(marker: String, depth: Int)
         case task(done: Bool, depth: Int)
         case table
+
+        var isItem: Bool {
+            switch self {
+            case .item, .task: true
+            default: false
+            }
+        }
     }
 
-    struct Block: Identifiable {
-        let id: Int
+    private struct Block: Equatable {
         var kind: Kind
         var text = AttributedString()
         var rows: [[AttributedString]] = []
         /// The quote this block is part of.
         var quote: Int?
-        /// How many lists a code block is in.
+        /// How many lists it is in, and the outermost one.
         var depth = 0
+        var list: Int?
     }
 
-    /// Blocks of the same quote, or a single block.
-    private struct Group: Identifiable {
-        var blocks: [Block]
-        var id: Int { blocks[0].id }
+    static let empty = RichText("")
+
+    /// One for each block, which together make up the text.
+    private(set) var pieces: [NSAttributedString] = []
+    private(set) var extras = Extras()
+    private let blocks: [Block]
+    /// The extras as they were before each block.
+    private var steps: [Extras] = []
+    private let typed: Bool
+
+    /// What goes with the text so far.
+    struct Extras {
+        var decorations: [Decoration] = []
+        /// Each code block's place and what its button copies.
+        var code: [(range: NSRange, text: String)] = []
+        /// Whether something in it needs the full width.
+        var fills = false
+        /// Room to leave on the right of its longest line.
+        var trailing: CGFloat = 0
+        fileprivate var length = 0
     }
 
-    let blocks: [Block]
-    /// Whether the user wrote this, which makes quotes stand out as cards.
-    var typed = false
-
-    private var groups: [Group] {
-        blocks.reduce(into: []) { groups, block in
-            if let quote = block.quote, groups.last?.blocks[0].quote == quote {
-                groups[groups.count - 1].blocks.append(block)
-            } else {
-                groups.append(Group(blocks: [block]))
-            }
+    /// What the user typed keeps its line breaks and indentation, and its quotes stand out as cards.
+    /// A growing reply passes its earlier text, so only its new blocks have to be styled.
+    init(_ markdown: String, typed: Bool = false, growing earlier: RichText? = nil) {
+        self.typed = typed
+        blocks = Self.blocks(of: markdown, typed: typed)
+        if let earlier, earlier.typed == typed {
+            // A block's end can depend on the one after it.
+            let same = max(zip(earlier.blocks, blocks).prefix { $0 == $1 }.count - 1, 0)
+            pieces = Array(earlier.pieces.prefix(same))
+            steps = Array(earlier.steps.prefix(same))
+            if same > 0 { extras = earlier.steps[same] }
+        }
+        for index in pieces.count..<blocks.count {
+            steps.append(extras)
+            let block = blocks[index]
+            add(block, after: index > 0 ? blocks[index - 1] : nil,
+                endsQuote: block.quote != nil && block.quote != (index + 1 < blocks.count ? blocks[index + 1].quote : nil))
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(groups) { group in
-                if group.blocks[0].quote == nil {
-                    view(for: group.blocks[0])
-                } else {
-                    quote(group.blocks)
-                }
-            }
-        }
-        .font(.system(size: 14))
-        .lineSpacing(4)
-        .textSelection(.enabled)
-        .tint(Color(red: 0.45, green: 0.68, blue: 1))
-        .frame(maxWidth: typed ? nil : .infinity, alignment: .leading)
-    }
+    // MARK: Styling
 
-    @ViewBuilder private func quote(_ blocks: [Block]) -> some View {
-        let content = VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks) { view(for: $0) }
-        }
-        if typed {
-            content
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        } else {
-            content
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(Color.primary.opacity(0.35)).frame(width: 2)
-                }
-        }
-    }
+    private static let lineSpacing: CGFloat = 4
+    private static let quoteIndent: CGFloat = 12
+    private static let cardPadding: CGFloat = 10
+    private static let primary = NSColor.white
+    private static let secondary = NSColor.white.withAlphaComponent(0.74)
+    private typealias Attributes = [NSAttributedString.Key: Any]
 
-    @ViewBuilder private func view(for block: Block) -> some View {
+    private func add(_ block: Block, after last: Block?, endsQuote: Bool) {
+        let piece = NSMutableAttributedString()
+        let inCard = typed && block.quote != nil
+        let startsQuote = block.quote != nil && block.quote != last?.quote
+        if let last {
+            piece.append(NSAttributedString(string: "\n", attributes: [.font: Self.font(14)]))
+            let gap = gap(from: last, to: block)
+            if gap > 0 { piece.append(NSAttributedString(string: "\n", attributes: Self.line(height: gap))) }
+        }
+        let indent = block.quote == nil ? 0 : inCard ? Self.cardPadding : Self.quoteIndent
+        let start = extras.length + piece.length
+        if inCard, startsQuote { piece.append(Self.padding(7, endsLine: true)) }
+        let first = extras.length + piece.length
+
         switch block.kind {
         case .paragraph:
-            wrapped(block.text)
+            piece.append(inline(block.text, size: inCard ? 13 : 14, color: inCard ? Self.secondary : Self.primary,
+                                style: paragraph(indent: indent, card: inCard)))
         case .heading(let level):
-            wrapped(block.text)
-                .font(.system(size: [1: 20, 2: 18, 3: 16][level] ?? 14, weight: .semibold))
-                .padding(.top, block.id == 0 ? 0 : 6)
-        case .rule:
-            Rectangle().fill(Color.primary.opacity(0.2)).frame(height: 1).padding(.vertical, 4)
+            piece.append(inline(block.text, size: [1: 20, 2: 18, 3: 16][level] ?? 14, weight: .semibold,
+                                style: paragraph(indent: indent, card: inCard)))
         case .item(let marker, let depth):
-            item(block.text, depth: depth) {
-                Text(marker).monospacedDigit().foregroundStyle(.secondary)
-            }
+            let text = NSAttributedString(string: marker, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular), .foregroundColor: Self.secondary,
+            ])
+            let dash = marker.isEmpty ? "" : marker.last == "." ? marker + " " : "- "
+            addItem(block.text, marker: text, copied: dash, depth: depth, indent: indent, card: inCard, to: piece)
         case .task(let done, let depth):
-            item(block.text, depth: depth) {
-                Image(systemName: done ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(done ? "Done" : "To do")
-            }
+            let box = NSTextAttachment()
+            box.image = NSImage(systemSymbolName: done ? "checkmark.square.fill" : "square", accessibilityDescription: done ? "Done" : "To do")?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: done ? [.black, Self.secondary] : [Self.secondary])))
+            box.bounds = NSRect(x: 0, y: -2, width: 14, height: 14)
+            addItem(block.text, marker: NSAttributedString(attachment: box), copied: done ? "- [x] " : "- [ ] ", depth: depth,
+                    indent: indent, card: inCard, to: piece)
         case .code(let language):
-            CodeBlock(text: block.text, language: language)
-                .padding(.leading, CGFloat(block.depth) * 20)
+            addCode(String(block.text.characters), language: language, indent: indent + CGFloat(block.depth) * 20, to: piece, at: first)
+        case .rule:
+            var line = Self.line(height: 9)
+            line[.copied] = "---"
+            piece.append(NSAttributedString(string: "\u{200B}", attributes: line))
+            extras.decorations.append(Decoration(kind: .rule, range: NSRange(location: first, length: 1), indent: indent))
+            extras.fills = true
         case .table:
-            table(block.rows).padding(.vertical, 3)
+            addTable(block.rows, to: piece)
+            extras.fills = true
+        }
+
+        if inCard, endsQuote {
+            piece.append(NSAttributedString(string: "\n", attributes: [.font: Self.font(13), .copied: ""]))
+            // The last line already has some room under it.
+            piece.append(Self.padding(7 - Self.lineSpacing, endsLine: false))
+            extras.trailing = Self.cardPadding
+        }
+        let end = extras.length + piece.length
+        if startsQuote {
+            extras.decorations.append(Decoration(kind: typed ? .card : .bar, range: NSRange(location: start, length: end - start)))
+        } else if block.quote != nil, let index = extras.decorations.lastIndex(where: { [.card, .bar].contains($0.kind) }) {
+            extras.decorations[index].range.length = end - extras.decorations[index].range.location
+        }
+        pieces.append(piece)
+        extras.length = end
+    }
+
+    private func gap(from last: Block, to next: Block) -> CGFloat {
+        if last.kind.isItem, next.kind.isItem, last.list == next.list { return 0 }
+        var gap: CGFloat = 10
+        if case .heading = next.kind { gap = 16 }
+        if typed, last.quote != nil, last.quote != next.quote { return gap }
+        return switch last.kind {
+        case .code, .rule, .table: gap
+        default: gap - Self.lineSpacing
         }
     }
 
-    private func wrapped(_ text: AttributedString) -> some View {
-        Text(text).fixedSize(horizontal: false, vertical: true)
+    private static func font(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont { .systemFont(ofSize: size, weight: weight) }
+
+    /// A line of a fixed height, for the space between and inside blocks.
+    private static func line(height: CGFloat, indent: CGFloat = 0) -> Attributes {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
+        style.firstLineHeadIndent = indent
+        return [.font: font(1), .paragraphStyle: style]
     }
 
-    private func item(_ text: AttributedString, depth: Int, @ViewBuilder marker: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            marker().frame(minWidth: 14, alignment: .trailing)
-            wrapped(text)
-        }
-        .padding(.leading, CGFloat(depth - 1) * 20)
-        .padding(.vertical, -3)
+    private static func padding(_ height: CGFloat, endsLine: Bool) -> NSAttributedString {
+        var line = line(height: height)
+        line[.copied] = ""
+        return NSAttributedString(string: "\u{200B}" + (endsLine ? "\n" : ""), attributes: line)
     }
 
-    /// Text wraps in a small table. One with many columns scrolls sideways instead.
-    @ViewBuilder private func table(_ rows: [[AttributedString]]) -> some View {
-        if rows.first?.count ?? 0 > 4 {
-            ScrollView(.horizontal, showsIndicators: false) { grid(rows, wraps: false) }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                grid(rows, wraps: false)
-                grid(rows, wraps: true)
+    private func paragraph(indent: CGFloat, card: Bool = false) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = Self.lineSpacing
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
+        style.tailIndent = card ? -Self.cardPadding : 0
+        return style
+    }
+
+    private func inline(_ text: AttributedString, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = primary,
+                        style: NSParagraphStyle) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        for run in text.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            var attributes: Attributes = [.foregroundColor: color, .paragraphStyle: style]
+            if intent.contains(.code) {
+                attributes[.font] = NSFont.monospacedSystemFont(ofSize: size * 0.9, weight: weight)
+                attributes[.codeSpan] = true
+            } else {
+                var font = Self.font(size, intent.contains(.stronglyEmphasized) ? .bold : weight)
+                if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+                attributes[.font] = font
+            }
+            if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let link = run.link { attributes[.link] = link }
+            // A line break stays inside its paragraph, so list items keep their indent after it.
+            for (index, line) in String(text[run.range].characters).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 { result.append(NSAttributedString(string: "\u{2028}", attributes: attributes.merging([.copied: "\n"]) { $1 })) }
+                result.append(NSAttributedString(string: String(line), attributes: attributes))
             }
         }
+        return result
     }
 
-    private func grid(_ rows: [[AttributedString]], wraps: Bool) -> some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 7) {
-            ForEach(rows.indices, id: \.self) { row in
-                GridRow {
-                    ForEach(rows[row].indices, id: \.self) { column in
-                        Text(rows[row][column])
-                            .font(.system(size: 13, weight: row == 0 ? .semibold : .regular))
-                            .fixedSize(horizontal: !wraps, vertical: true)
-                    }
+    private func addItem(_ text: AttributedString, marker: NSAttributedString, copied: String, depth: Int, indent: CGFloat, card: Bool,
+                         to piece: NSMutableAttributedString) {
+        let start = indent + CGFloat(depth - 1) * 20
+        let width = max(14, ceil(marker.size().width))
+        let style = paragraph(indent: start, card: card)
+        style.headIndent = start + width + 8
+        if marker.length == 0 {
+            // A later paragraph of the same item.
+            style.firstLineHeadIndent = style.headIndent
+        } else {
+            style.tabStops = [NSTextTab(textAlignment: .right, location: start + width), NSTextTab(textAlignment: .left, location: start + width + 8)]
+            let line = NSMutableAttributedString(string: "\t")
+            line.append(marker)
+            line.append(NSAttributedString(string: "\t"))
+            line.addAttributes([.paragraphStyle: style, .copied: String(repeating: "  ", count: depth - 1) + copied],
+                               range: NSRange(location: 0, length: line.length))
+            line.addAttribute(.font, value: Self.font(14), range: NSRange(location: 0, length: 1))
+            line.addAttribute(.font, value: Self.font(14), range: NSRange(location: line.length - 1, length: 1))
+            piece.append(line)
+        }
+        piece.append(inline(text, size: card ? 13 : 14, color: card ? Self.secondary : Self.primary, style: style))
+    }
+
+    private func addCode(_ code: String, language: String?, indent: CGFloat, to piece: NSMutableAttributedString, at start: Int) {
+        var label = Self.line(height: 28, indent: indent + 12)
+        label[.font] = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        label[.foregroundColor] = NSColor.white.withAlphaComponent(0.6)
+        label[.baselineOffset] = 7
+        // The name of the language isn't part of the code.
+        label[.copied] = ""
+        piece.append(NSAttributedString(string: (language ?? "text") + "\n", attributes: label))
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = Self.lineSpacing
+        style.firstLineHeadIndent = indent + 12
+        style.headIndent = indent + 12
+        style.tailIndent = -12
+        let colored = Self.colored(code, language: language)
+        colored.addAttributes([.paragraphStyle: style, .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)],
+                              range: NSRange(location: 0, length: colored.length))
+        piece.append(colored)
+        piece.append(NSAttributedString(string: "\n", attributes: [.copied: "", .font: Self.font(12.5), .paragraphStyle: style]))
+        piece.append(Self.padding(7, endsLine: false))
+        let range = NSRange(location: start, length: extras.length + piece.length - start)
+        extras.decorations.append(Decoration(kind: .box(), range: range, indent: indent))
+        extras.code.append((range, code))
+        extras.fills = true
+    }
+
+    /// Finished blocks are asked for again each time more of a reply arrives.
+    private static let coloredBlocks = NSCache<NSString, NSAttributedString>()
+
+    private static func colored(_ code: String, language: String?) -> NSMutableAttributedString {
+        let key = (language ?? "") + "\n" + code as NSString
+        if let known = coloredBlocks.object(forKey: key) { return NSMutableAttributedString(attributedString: known) }
+        let text = NSMutableAttributedString(string: code, attributes: [.foregroundColor: primary])
+        for part in CodeColors.parts(of: code, language: language) {
+            text.addAttribute(.foregroundColor, value: part.color, range: part.range)
+        }
+        coloredBlocks.setObject(NSAttributedString(attributedString: text), forKey: key)
+        return text
+    }
+
+    private func addTable(_ rows: [[AttributedString]], to piece: NSMutableAttributedString) {
+        let table = NSTextTable()
+        table.numberOfColumns = rows.map(\.count).max() ?? 1
+        table.setContentWidth(100, type: .percentageValueType)
+        for (row, cells) in rows.enumerated() {
+            for column in 0..<table.numberOfColumns {
+                let cell = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+                cell.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                cell.setBorderColor(.white.withAlphaComponent(0.14))
+                cell.setWidth(5, type: .absoluteValueType, for: .padding, edge: .minY)
+                cell.setWidth(3, type: .absoluteValueType, for: .padding, edge: .maxY)
+                if column < table.numberOfColumns - 1 { cell.setWidth(16, type: .absoluteValueType, for: .padding, edge: .maxX) }
+                let style = paragraph(indent: 0)
+                style.textBlocks = [cell]
+                let text = column < cells.count ? cells[column] : AttributedString()
+                let isLast = row == rows.count - 1 && column == table.numberOfColumns - 1
+                if !text.characters.isEmpty {
+                    piece.append(inline(text, size: 13, weight: row == 0 ? .semibold : .regular, style: style))
+                } else if isLast {
+                    piece.append(NSAttributedString(string: "\u{200B}", attributes: [.paragraphStyle: style, .copied: "", .font: Self.font(13)]))
                 }
-                Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-                    .gridCellUnsizedAxes(.horizontal)
+                if !isLast {
+                    piece.append(NSAttributedString(string: "\n", attributes: [
+                        .paragraphStyle: style, .font: Self.font(13), .copied: column == table.numberOfColumns - 1 ? "\n" : "\t",
+                    ]))
+                }
             }
         }
     }
@@ -155,11 +303,10 @@ struct MarkdownView: View {
     /// Holds the place of spaces that Markdown would drop.
     private static let space: Character = "\u{E000}"
 
-    /// What the user typed keeps its line breaks and indentation, which Markdown would otherwise drop.
-    @MainActor static func parse(_ markdown: String, typed: Bool = false) -> [Block] {
+    private static func blocks(of markdown: String, typed: Bool) -> [Block] {
         let source = typed ? keepingIndents(markdown) : markdown
         guard let parsed = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .full)) else {
-            return [Block(id: 0, kind: .paragraph, text: AttributedString(markdown))]
+            return [Block(kind: .paragraph, text: AttributedString(markdown))]
         }
         var blocks: [Block] = []
         var lastBlock: Int?
@@ -175,16 +322,12 @@ struct MarkdownView: View {
                     piece.characters.replaceSubrange(place...place, with: " ")
                 }
             }
-            if run.inlinePresentationIntent?.contains(.code) == true {
-                piece.font = .system(size: 12.5, design: .monospaced)
-                piece.backgroundColor = Color.primary.opacity(0.12)
-            }
             let quote = parts.last { $0.kind == .blockQuote }?.identity
 
             if let table = parts.first(where: { if case .table = $0.kind { true } else { false } }) {
                 let cell = parts.first?.identity
                 if lastBlock != table.identity {
-                    blocks.append(Block(id: blocks.count, kind: .table, quote: quote))
+                    blocks.append(Block(kind: .table, quote: quote))
                     lastBlock = table.identity
                     lastCell = nil
                 }
@@ -205,9 +348,10 @@ struct MarkdownView: View {
             if identity != nil, identity == lastBlock {
                 blocks[blocks.count - 1].text += piece
             } else {
-                let depth = parts.filter { [.orderedList, .unorderedList].contains($0.kind) }.count
-                blocks.append(Block(id: blocks.count, kind: kind(of: parts, depth: depth, typed: typed, marked: &markedItems),
-                                    text: piece, quote: quote, depth: depth))
+                let lists = parts.filter { [.orderedList, .unorderedList].contains($0.kind) }
+                let depth = lists.count
+                blocks.append(Block(kind: kind(of: parts, depth: depth, typed: typed, marked: &markedItems),
+                                    text: piece, quote: quote, depth: depth, list: lists.last?.identity))
                 lastBlock = identity
             }
         }
@@ -215,12 +359,9 @@ struct MarkdownView: View {
         return blocks
     }
 
-    @MainActor private static func finish(_ block: inout Block) {
+    private static func finish(_ block: inout Block) {
         switch block.kind {
-        case .code(let language):
-            while block.text.characters.last?.isNewline == true { block.text.characters.removeLast() }
-            block.text = colored(String(block.text.characters), language: language)
-        case .paragraph:
+        case .code, .paragraph:
             while block.text.characters.last?.isNewline == true { block.text.characters.removeLast() }
         case .item(let marker, let depth) where !marker.isEmpty:
             let start = String(block.text.characters.prefix(4)).lowercased()
@@ -229,20 +370,6 @@ struct MarkdownView: View {
             block.text.characters.removeFirst(4)
         default: break
         }
-    }
-
-    /// Finished blocks are asked for again each time more of a reply arrives.
-    private static let coloredBlocks = NSCache<NSString, NSAttributedString>()
-
-    @MainActor private static func colored(_ code: String, language: String?) -> AttributedString {
-        let key = (language ?? "") + "\n" + code as NSString
-        if let known = coloredBlocks.object(forKey: key) { return AttributedString(known) }
-        let text = NSMutableAttributedString(string: code)
-        for part in CodeColors.parts(of: code, language: language) {
-            text.addAttribute(.foregroundColor, value: part.color, range: part.range)
-        }
-        coloredBlocks.setObject(text, forKey: key)
-        return AttributedString(text)
     }
 
     private static func keepingIndents(_ text: String) -> String {
@@ -290,55 +417,6 @@ struct MarkdownView: View {
             depth < 2 ? "•" : depth == 2 ? "◦" : "▪"
         }
         return .item(marker: marker, depth: max(depth, 1))
-    }
-}
-
-private struct CodeBlock: View {
-    let text: AttributedString
-    let language: String?
-    @State private var wraps = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                Text(language ?? "text")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 12)
-                Button { wraps.toggle() } label: {
-                    Image(systemName: "arrow.turn.down.left")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(wraps ? .primary : .secondary)
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Wrap lines")
-                .accessibilityAddTraits(wraps ? .isSelected : [])
-                .help(wraps ? "Don’t wrap lines" : "Wrap lines")
-                CopyButton(text: String(text.characters), label: "Copy code")
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .frame(height: 28)
-            if wraps {
-                code.fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) { code.fixedSize() }
-            }
-        }
-        .background(Color.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09))
-        }
-    }
-
-    private var code: some View {
-        Text(text)
-            .font(.system(size: 12.5, design: .monospaced))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 11)
     }
 }
 
