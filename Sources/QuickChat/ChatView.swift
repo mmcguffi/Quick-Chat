@@ -558,7 +558,9 @@ struct ChatView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Fast Mode")
         .accessibilityAddTraits(chat.isFast ? .isSelected : [])
-        .help("Quicker replies from \(chat.selected.name). It can cost more or use up your plan sooner. (⌘F)")
+        .help("Quicker replies from \(chat.selected.name). "
+              + (chat.selected.provider.hasPrefix("claude") ? "They are paid from your usage credits, not your Claude plan."
+                                                            : "They use up your plan sooner.") + " (⌘F)")
     }
 
     private var effortRows: some View {

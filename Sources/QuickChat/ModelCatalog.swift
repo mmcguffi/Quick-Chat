@@ -186,6 +186,11 @@ enum ModelCatalog {
         }
     }
 
+    /// T3 still lists Fast Mode for these. Anthropic has ended it for the older ones, and Fable 5.2
+    /// only uses it once it is turned on inside Claude Code. https://code.claude.com/docs/en/fast-mode
+    private static let withoutFast: Set = ["claude-fable-5-2", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+                                           "claude-opus-4-5"]
+
     static func load() -> [ChatModel] {
         let providers = reported(in: caches).map(\.provider)
             .filter { $0.enabled && $0.installed && $0.auth?.status != "unauthenticated" }
@@ -198,7 +203,8 @@ enum ModelCatalog {
                 return ChatModel(provider: provider.instanceId, providerName: provider.displayName,
                                  slug: model.slug, name: displayName(model.name), legacy: model.isLegacy == true,
                                  effortOption: effort?.id, efforts: effort?.options ?? [],
-                                 speed: options.lazy.compactMap(\.speed).first, limitedUntil: limit)
+                                 speed: withoutFast.contains(model.slug) ? nil : options.lazy.compactMap(\.speed).first,
+                                 limitedUntil: limit)
             }
         }
         return models.isEmpty ? [fallback] : models

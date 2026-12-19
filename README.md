@@ -4,7 +4,7 @@ A small native macOS panel for temporary chats, powered by [T3 Code](https://git
 
 Click the model button or press **⌘K** to choose the model and thinking level together. The list covers every provider that is enabled and signed in, such as Claude and Codex. From the keyboard, type to search, press **Return** to pick the model, then use the arrow keys for its thinking level. You can switch models during a chat.
 
-Models with a faster setting, such as Claude Opus 5.5 and the GPT models, show **Fast Mode** under their thinking levels. Click it or press **⌘F** anywhere in the panel. A bolt on the model button shows that it is on. It starts off and is remembered for each model, because faster replies can cost more or use up your plan sooner.
+Models with a faster setting, such as Claude Opus 5.5, Claude Opus 5 and the GPT models, show **Fast Mode** under their thinking levels. Click it or press **⌘F** anywhere in the panel. A bolt on the model button shows that it is on. It starts off and is remembered for each model, because faster replies cost more: Claude takes them from your [usage credits](https://code.claude.com/docs/en/fast-mode), not your plan, and GPT models use up your plan sooner.
 
 **Models and Accounts…** in the menu, or the gear in the model list, opens T3’s own Providers page. Add providers, custom models and accounts there. Quick Chat keeps its own copy of these settings. It starts with the ones from T3 Code, if you have it, and later changes in either app don’t affect the other. Signing in or out of a provider such as Claude or Codex applies to your whole Mac.
 
