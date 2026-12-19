@@ -190,8 +190,8 @@ struct ChatView: View {
     private var keepingHint: String {
         if chat.keepCount == 0 { return "Press ⌘, to turn on Keep Recent Chats." }
         if chat.browsable.isEmpty { return "Your chats appear here." }
-        return chat.keepCount == 1 ? "Keeping only your last chat. Press ⌘, to keep more."
-                                   : "Keeping your last \(chat.keepCount) chats for \(KeptChat.days) days."
+        return "Keeping your last \(chat.keepCount == 1 ? "chat" : "\(chat.keepCount) chats") for "
+            + (chat.keepDays == 1 ? "1 day." : "\(chat.keepDays) days.")
     }
 
     private var recentList: some View {

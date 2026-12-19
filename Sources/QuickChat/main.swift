@@ -375,17 +375,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             recent.addItem(.separator())
             add("Browse in Sidebar", #selector(browseChats), to: recent, key: "\t", .shift)
-            recent.addItem(withTitle: "Deleted After \(KeptChat.days) Days Unused", action: nil,
-                           keyEquivalent: "").isEnabled = false
             add("Delete Recent Chats", #selector(deleteRecentChats), to: recent)
         }
         menu.addItem(.separator())
-        addChoices("Clear Hidden Chat After", #selector(setIdleTimeout(_:)), chosen: chat.idleMinutes, to: menu,
-                   [(1, "1 Minute"), (5, "5 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"),
-                    (60, "1 Hour"), (120, "2 Hours"), (0, "Never")])
+        addChoices("Start New Chat", #selector(setIdleTimeout(_:)), chosen: chat.idleMinutes, to: menu,
+                   [(1, "1 Minute"), (5, "5 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"), (60, "1 Hour"),
+                    (120, "2 Hours")].map { ($0, "After \($1) Hidden") } + [(0, "Only When I Press ⌘N")])
         addChoices("Keep Recent Chats", #selector(setKeepCount(_:)), chosen: chat.keepCount, to: menu,
                    [(0, "None"), (1, "Last Chat")]
                        + [2, 3, 5, 10, KeptChat.limit].map { ($0, "Last \($0) Chats") })
+        addChoices("Keep Each Chat For", #selector(setKeepDays(_:)), chosen: chat.keepDays, to: menu,
+                   [(1, "1 Day")] + [3, 7, 14, 30, 90].map { ($0, "\($0) Days") })
+        menu.items.last?.isEnabled = chat.keepCount > 0
         menu.addItem(.separator())
         add("Quit Quick Chat", #selector(NSApplication.terminate(_:)), to: menu).target = NSApp
     }
@@ -458,6 +459,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func deleteRecentChats() { chat.deleteRecent() }
 
     @objc private func setKeepCount(_ sender: NSMenuItem) { chat.keepCount = sender.tag }
+
+    @objc private func setKeepDays(_ sender: NSMenuItem) { chat.keepDays = sender.tag }
 
     @objc private func setIdleTimeout(_ sender: NSMenuItem) {
         chat.idleMinutes = sender.tag

@@ -11,8 +11,6 @@ struct KeptChat: Codable, Identifiable {
     }
 
     static let limit = 20
-    /// Kept chats are deleted this long after they were last open.
-    static let days = 7
 
     let id: UUID
     let model: String?
@@ -22,7 +20,8 @@ struct KeptChat: Codable, Identifiable {
     var lastUsed: Date?
     var fast: Bool?
 
-    var expires: Date { (lastUsed ?? .now).addingTimeInterval(Double(Self.days) * 86_400) }
+    /// Kept chats are deleted this many days after they were last open.
+    func expires(after days: Int) -> Date { (lastUsed ?? .now).addingTimeInterval(Double(days) * 86_400) }
 
     var title: String {
         Self.title(for: lines.first?.text ?? "")

@@ -72,6 +72,13 @@ final class Chat: ObservableObject {
             save()
         }
     }
+    /// How many days an earlier chat is kept after it was last open.
+    @Published var keepDays = max(UserDefaults.standard.object(forKey: "keepDays") as? Int ?? 7, 1) {
+        didSet {
+            UserDefaults.standard.set(keepDays, forKey: "keepDays")
+            trim()
+        }
+    }
     /// Newest first. Includes the open chat, so it survives a crash or quitting.
     @Published private var kept: [KeptChat] = []
     private(set) var current = UUID()
@@ -420,14 +427,14 @@ final class Chat: ObservableObject {
 
     /// Deletes chats that are over the limit or expired, then waits for the next one to expire.
     private func trim() {
-        let allowed = Set(recent.filter { $0.expires > .now }.prefix(keepCount).map(\.id))
+        let allowed = Set(recent.filter { $0.expires(after: keepDays) > .now }.prefix(keepCount).map(\.id))
         kept.removeAll { $0.id != current && !allowed.contains($0.id) }
         KeptChat.save(kept)
         if browsing, !browsesNewChat || browsable.isEmpty, !browsable.contains(where: { $0.id == browsed }) {
             select(browsable.first)
         }
         expiry?.cancel()
-        guard let next = recent.map(\.expires).min() else { return }
+        guard let next = recent.map({ $0.expires(after: keepDays) }).min() else { return }
         expiry = Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
