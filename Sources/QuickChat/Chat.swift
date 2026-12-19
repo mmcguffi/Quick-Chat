@@ -1,0 +1,622 @@
+import SwiftUI
+
+@MainActor
+final class Chat: ObservableObject {
+    struct Message: Identifiable {
+        let id = UUID()
+        var text: String
+        let fromUser: Bool
+        /// Such as "6.2 Sol → Opus 5.5", when this message went to a different model or level.
+        var change: String?
+        var seconds: Int?
+        var blocks: [MarkdownView.Block] = []
+    }
+
+    enum PickerColumn { case models, efforts }
+
+    struct Provider: Identifiable, Hashable {
+        let id: String
+        let name: String
+    }
+
+    @Published private(set) var models: [ChatModel]
+    @Published private(set) var favorites: [String] = []
+    @Published private(set) var picking = false
+    @Published private(set) var column = PickerColumn.models
+    /// The provider being browsed. Nil shows favorites.
+    @Published private(set) var provider: String?
+    @Published var showsOlder = false
+    @Published var highlighted: String?
+    @Published var query = "" {
+        didSet {
+            // Return writes the same text back, which must not undo an arrow-key choice.
+            guard picking, query != oldValue else { return }
+            column = .models
+            highlighted = listed.first?.id
+        }
+    }
+    @Published var draft = ""
+    /// How much taller the message box is than a single line.
+    @Published var draftGrowth: CGFloat = 0
+    @Published private(set) var messages: [Message] = []
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+    /// Busy turning a chat into a T3 Code thread.
+    @Published private(set) var moving = false
+    var onMoved: ((URL?) -> Void)?
+    @Published var model: String {
+        didSet { UserDefaults.standard.set(model, forKey: "t3Model") }
+    }
+    @Published var effort = UserDefaults.standard.string(forKey: "t3Effort") ?? ModelCatalog.defaultEffort {
+        didSet { UserDefaults.standard.set(effort, forKey: "t3Effort") }
+    }
+    /// The models set to answer faster. Kept for each one, since it can cost more.
+    @Published private var fastModels = Set(UserDefaults.standard.stringArray(forKey: "fastModels") ?? []) {
+        didSet { UserDefaults.standard.set(fastModels.sorted(), forKey: "fastModels") }
+    }
+    @Published var idleMinutes = UserDefaults.standard.object(forKey: "t3IdleMinutes") as? Int ?? 30 {
+        didSet {
+            UserDefaults.standard.set(idleMinutes, forKey: "t3IdleMinutes")
+            scheduleReset()
+        }
+    }
+
+    /// How many earlier chats can be reopened, not counting the open one.
+    @Published var keepCount = min(max(UserDefaults.standard.integer(forKey: "keepChats"), 0), KeptChat.limit) {
+        didSet {
+            UserDefaults.standard.set(keepCount, forKey: "keepChats")
+            save()
+        }
+    }
+    /// Newest first. Includes the open chat, so it survives a crash or quitting.
+    @Published private var kept: [KeptChat] = []
+    private(set) var current = UUID()
+    private var expiry: Task<Void, Never>?
+
+    /// Whether the sidebar of recent chats is open.
+    @Published private(set) var browsing = false {
+        didSet { if browsing != oldValue { pinnedWidth = measuredWidth?() } }
+    }
+    /// The chat shown while browsing. Return opens it.
+    @Published private(set) var browsed: KeptChat.ID?
+    private(set) var preview: [Message] = []
+    /// Holds the chat's width still while the panel grows or shrinks around the sidebar.
+    @Published var pinnedWidth: CGFloat?
+    var measuredWidth: (() -> CGFloat)?
+    var recent: [KeptChat] { kept.filter { $0.id != current } }
+    /// The open chat, then the recent ones.
+    var browsable: [KeptChat] { (openChat.map { [$0] } ?? []) + recent }
+    /// Stands for the New Chat row above them, so there is always another row to move to.
+    static let newChat = UUID()
+    var browsesNewChat: Bool { browsing && browsed == Self.newChat }
+    var browsesOpenChat: Bool { browsing && browsed == current }
+    private var openChat: KeptChat? {
+        guard !messages.isEmpty else { return nil }
+        let lines = messages.map {
+            KeptChat.Line(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds)
+        }
+        return KeptChat(id: current, model: lastUsed?.model.id, effort: lastUsed?.effort?.id, lines: lines,
+                        lastUsed: .now, fast: lastUsed?.fast)
+    }
+
+    private var session: T3Session?
+    /// The providers changed after the session started.
+    private var outdated = false
+    /// Whether chats can move to the T3 Code app. Checked each time the sidebar opens.
+    private(set) var canMove = false
+    var manageModels: (() -> Void)?
+    /// The reply's text so far, and the task that brings it on screen.
+    private var arrived = ""
+    private var writing: Task<Void, Never>?
+    private var lastUsed: ModelChoice?
+    private var hiddenAt: Date?
+    private var timer: Task<Void, Never>?
+
+    /// The saved choice, or the default while that model is unavailable.
+    var selected: ChatModel {
+        models.first { $0.id == model } ?? ModelCatalog.preferred(in: models)
+    }
+    /// The model working on the current reply, which can differ from the next one picked.
+    var answering: ChatModel { lastUsed?.model ?? selected }
+    var selectedEffort: ChatModel.Effort? { selected.effort(preferring: effort) }
+    var isFast: Bool { selected.speed != nil && fastModels.contains(selected.id) }
+    private var choice: ModelChoice { ModelChoice(model: selected, effort: selectedEffort, fast: isFast) }
+
+    var providers: [Provider] {
+        var found: [Provider] = []
+        for model in models where !found.contains(where: { $0.id == model.provider }) {
+            found.append(Provider(id: model.provider, name: model.providerName))
+        }
+        return found
+    }
+
+    /// Models for the chosen provider, or matches from every provider while searching.
+    var listed: [ChatModel] {
+        let words = query.lowercased().split(separator: " ")
+        if !words.isEmpty {
+            return models.filter { model in
+                let text = "\(model.providerName) \(model.name) \(model.slug)".lowercased()
+                return words.allSatisfy { text.contains($0) }
+            }
+        }
+        guard let provider else { return favorites.compactMap { id in models.first { $0.id == id } } }
+        let all = models.filter { $0.provider == provider }
+        return all.filter { !$0.legacy } + (showsOlder ? all.filter(\.legacy) : [])
+    }
+    var hasOlder: Bool { query.isEmpty && models.contains { $0.provider == provider && $0.legacy } }
+
+    init() {
+        ModelCatalog.importFromT3Code()
+        models = ModelCatalog.load()
+        favorites = Self.savedFavorites()
+        model = UserDefaults.standard.string(forKey: "t3Model") ?? ""
+        T3Session.removeLeftovers()
+        kept = KeptChat.load()
+        trim()
+    }
+
+    func openPicker() {
+        closeSidebar()
+        if !outdated { session?.saveModels() }
+        loadModels()
+        query = ""
+        column = .models
+        browse(favorites.contains(selected.id) ? nil : selected.provider)
+        picking = true
+    }
+
+    func closePicker() {
+        picking = false
+        query = ""
+    }
+
+    private func loadModels() {
+        models = ModelCatalog.load()
+        favorites = Self.savedFavorites()
+    }
+
+    /// Picks up what changed in the settings window. A chat's backend only reads its providers when it starts.
+    func modelSettingsClosed(changed: Bool) {
+        loadModels()
+        if changed || session?.isFresh == true {
+            outdated = true
+            if !busy { renewSession() }
+        }
+    }
+
+    /// The next message gives the new backend the conversation so far.
+    private func renewSession() {
+        guard outdated else { return }
+        close()
+        warmUp()
+    }
+
+    /// The favorites saved with the providers, with the stars changed here.
+    private static func savedFavorites() -> [String] {
+        let changes = UserDefaults.standard.dictionary(forKey: "favoriteChanges") as? [String: Bool] ?? [:]
+        let shared = ModelCatalog.favorites()
+        let added = changes.filter { $0.value && !shared.contains($0.key) }.keys.sorted()
+        return shared.filter { changes[$0] != false } + added
+    }
+
+    func toggleFavorite(_ model: ChatModel) {
+        var changes = UserDefaults.standard.dictionary(forKey: "favoriteChanges") as? [String: Bool] ?? [:]
+        let wanted = !favorites.contains(model.id)
+        // Only differences are kept.
+        changes[model.id] = ModelCatalog.favorites().contains(model.id) == wanted ? nil : wanted
+        UserDefaults.standard.set(changes, forKey: "favoriteChanges")
+        favorites = Self.savedFavorites()
+    }
+
+    func browse(_ provider: String?) {
+        query = ""
+        column = .models
+        self.provider = provider
+        showsOlder = selected.legacy && selected.provider == provider
+        highlighted = listed.contains(selected) ? selected.id : listed.first?.id
+    }
+
+    /// Selects a model and leaves the picker open so its thinking level can be set too.
+    func choose(_ model: ChatModel) {
+        self.model = model.id
+        highlighted = model.id
+        column = model.efforts.isEmpty ? .models : .efforts
+    }
+
+    /// Return picks the model first, then accepts the thinking level.
+    func confirm() {
+        guard column == .models, let model = listed.first(where: { $0.id == highlighted }) else {
+            if column == .efforts { closePicker() }
+            return
+        }
+        choose(model)
+        if model.efforts.isEmpty { closePicker() }
+    }
+
+    func toggleFast() {
+        guard selected.speed != nil else { return }
+        fastModels.formSymmetricDifference([selected.id])
+    }
+
+    func move(_ step: Int) {
+        switch column {
+        case .models:
+            highlighted = next(step, from: highlighted, in: listed.map(\.id)) ?? highlighted
+        case .efforts:
+            effort = next(step, from: selectedEffort?.id, in: selected.efforts.map(\.id)) ?? effort
+        }
+    }
+
+    private func next(_ step: Int, from id: String?, in ids: [String]) -> String? {
+        guard !ids.isEmpty else { return nil }
+        guard let index = ids.firstIndex(where: { $0 == id }) else { return step > 0 ? ids.first : ids.last }
+        return ids[min(max(index + step, 0), ids.count - 1)]
+    }
+
+    /// Moves between the model and thinking columns. Returns false when there is nowhere to go.
+    func switchColumn(to target: PickerColumn) -> Bool {
+        guard column != target else { return false }
+        if target == .efforts {
+            guard let model = listed.first(where: { $0.id == highlighted }), !model.efforts.isEmpty else { return false }
+            choose(model)
+        } else {
+            column = .models
+        }
+        return true
+    }
+
+    func show() {
+        resetIfExpired()
+        hiddenAt = nil
+        timer?.cancel()
+        warmUp()
+    }
+
+    func hide() {
+        closePicker()
+        closeSidebar()
+        hiddenAt = Date()
+        scheduleReset()
+    }
+
+    private func scheduleReset() {
+        timer?.cancel()
+        guard let hiddenAt, idleMinutes > 0 else { return }
+        let remaining = hiddenAt.addingTimeInterval(Double(idleMinutes) * 60).timeIntervalSinceNow
+        timer = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(0, remaining)))
+                self?.resetIfExpired()
+            } catch {}
+        }
+    }
+
+    private func resetIfExpired() {
+        guard let hiddenAt, idleMinutes > 0, !busy,
+              Date().timeIntervalSince(hiddenAt) >= Double(idleMinutes) * 60 else { return }
+        reset()
+    }
+
+    func reset() {
+        guard !busy else { return }
+        closeSidebar()
+        markUsed()
+        startOver()
+        trim()
+        draft = ""
+    }
+
+    private func startOver() {
+        replaceSession()
+        current = UUID()
+        messages = []
+        lastUsed = nil
+        error = nil
+    }
+
+    /// Reopens an earlier chat. The one it replaces is already saved.
+    func reopen(_ chat: KeptChat) {
+        guard !busy else { return }
+        replaceSession()
+        closePicker()
+        markUsed()
+        current = chat.id
+        messages = browsing && browsed == chat.id ? preview : Self.messages(in: chat)
+        closeSidebar()
+        lastUsed = models.first { $0.id == chat.model }.map { model in
+            ModelChoice(model: model, effort: model.efforts.first { $0.id == chat.effort }, fast: chat.fast == true)
+        }
+        error = nil
+        save()
+    }
+
+    private static func messages(in chat: KeptChat) -> [Message] {
+        chat.lines.map {
+            Message(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
+                    blocks: $0.fromUser ? [] : MarkdownView.parse($0.text))
+        }
+    }
+
+    func deleteRecent() {
+        kept.removeAll { $0.id != current }
+        trim()
+    }
+
+    // MARK: Sidebar
+
+    func openSidebar() {
+        closePicker()
+        select(browsable.first)
+        canMove = T3Code.isInstalled
+        browsing = true
+    }
+
+    func closeSidebar() {
+        guard browsing else { return }
+        browsing = false
+        select(nil)
+    }
+
+    /// Wraps around at either end.
+    func stepSidebar(_ step: Int) {
+        let chats = browsable
+        guard !chats.isEmpty else { return }
+        let rows = [nil] + chats
+        let index = rows.firstIndex { $0?.id == browsed } ?? 0
+        if let chat = rows[(index + step + rows.count) % rows.count] {
+            select(chat)
+        } else {
+            preview = []
+            browsed = Self.newChat
+        }
+    }
+
+    /// Opens the selected chat. With no other chat to open, this only closes the sidebar.
+    func openBrowsed() {
+        if browsesNewChat, !messages.isEmpty, !busy { return reset() }
+        if !busy, let chat = recent.first(where: { $0.id == browsed }) { reopen(chat) } else { closeSidebar() }
+    }
+
+    /// Deletes the selected chat for good and moves on to the one after it.
+    func deleteBrowsed() {
+        if let browsed { delete(browsed) }
+    }
+
+    private func delete(_ id: KeptChat.ID) {
+        guard let index = browsable.firstIndex(where: { $0.id == id }), !(busy && id == current) else { return }
+        kept.removeAll { $0.id == id }
+        if id == current { startOver() }
+        let left = browsable
+        if browsed == id { select(left.isEmpty ? nil : left[min(index, left.count - 1)]) }
+        trim()
+    }
+
+    private func select(_ chat: KeptChat?) {
+        // The open chat is already on screen, and a reply may still be arriving in it.
+        preview = chat.map { $0.id == current ? [] : Self.messages(in: $0) } ?? []
+        browsed = chat?.id
+    }
+
+    private func save() {
+        kept.removeAll { $0.id == current }
+        if keepCount > 0, let openChat { kept.insert(openChat, at: 0) }
+        trim()
+    }
+
+    /// The open chat's week starts when it closes.
+    private func markUsed() {
+        guard let index = kept.firstIndex(where: { $0.id == current }) else { return }
+        kept[index].lastUsed = .now
+    }
+
+    /// Deletes chats that are over the limit or expired, then waits for the next one to expire.
+    private func trim() {
+        let allowed = Set(recent.filter { $0.expires > .now }.prefix(keepCount).map(\.id))
+        kept.removeAll { $0.id != current && !allowed.contains($0.id) }
+        KeptChat.save(kept)
+        if browsing, !browsesNewChat || browsable.isEmpty, !browsable.contains(where: { $0.id == browsed }) {
+            select(browsable.first)
+        }
+        expiry?.cancel()
+        guard let next = recent.map(\.expires).min() else { return }
+        expiry = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
+                self?.trim()
+            } catch {}
+        }
+    }
+
+    func close() {
+        if !outdated { session?.saveModels() }
+        session?.close()
+        session = nil
+        outdated = false
+    }
+
+    func shutDown() async {
+        // Includes as much of a running reply as has arrived.
+        if messages.isEmpty { KeptChat.save(kept) } else { save() }
+        close()
+        await T3Session.finishClosing()
+    }
+
+    private func change(to next: ModelChoice) -> String? {
+        guard let lastUsed else { return nil }
+        let modelChanged = lastUsed.model.id != next.model.id
+        let effortChanged = lastUsed.effort != nil && next.effort != nil && lastUsed.effort?.id != next.effort?.id
+        let speedChanged = lastUsed.fast != next.fast
+        guard modelChanged || effortChanged || speedChanged else { return nil }
+        func describe(_ choice: ModelChoice) -> String {
+            let speed = choice.fast ? "Fast" : modelChanged || effortChanged ? nil : "Normal"
+            return [modelChanged ? choice.model.shortName : nil, effortChanged ? choice.effort?.label : nil,
+                    speedChanged ? speed : nil].compactMap { $0 }.joined(separator: " ")
+        }
+        return describe(lastUsed) + " → " + describe(next)
+    }
+
+    // MARK: T3 Code
+
+    /// Moves the chat shown beside the sidebar into T3 Code.
+    func moveToT3() {
+        guard browsing, canMove, !browsesNewChat else { return }
+        guard browsed != nil, browsed != current else { return move(saying: draft) }
+        guard !busy, let chat = recent.first(where: { $0.id == browsed }) else { return }
+        move(chat.lines.map { ($0.text, $0.fromUser) }, titled: chat.title, saying: nil) { [weak self] in
+            self?.delete(chat.id)
+        }
+    }
+
+    private func move(saying next: String) {
+        guard !busy else { return }
+        let next = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !messages.isEmpty || !next.isEmpty else {
+            error = "There’s no chat to move to T3 Code yet."
+            return
+        }
+        move(messages.map { ($0.text, $0.fromUser) }, titled: KeptChat.title(for: messages.first?.text ?? next),
+             saying: next.isEmpty ? nil : next) { [weak self] in
+            guard let self else { return }
+            // It lives in T3 Code now, so it shouldn't also turn up in recent chats.
+            kept.removeAll { $0.id == self.current }
+            reset()
+        }
+    }
+
+    private func move(_ earlier: [(text: String, fromUser: Bool)], titled title: String, saying next: String?,
+                      then finish: @escaping () -> Void) {
+        let choice = choice
+        error = nil
+        busy = true
+        moving = true
+        Task {
+            let result: Result<URL?, Error>
+            do {
+                result = .success(try await T3Code.start(title: title, message: KeptChat.prompt(next, after: earlier),
+                                                         choice: choice))
+            } catch {
+                result = .failure(error)
+            }
+            busy = false
+            moving = false
+            switch result {
+            case .success(let link):
+                finish()
+                onMoved?(link)
+            case .failure(let failure):
+                closeSidebar()
+                error = "Couldn’t move this chat to T3 Code. " + failure.localizedDescription
+                resetIfExpired()
+            }
+        }
+    }
+
+    /// Starts a backend while the panel is open, so the first reply doesn't wait for it.
+    private func warmUp() {
+        guard !busy, hiddenAt == nil, session == nil else { return }
+        // If this fails, sending tries again and shows why.
+        session = try? T3Session()
+        session?.warmUp(choice)
+    }
+
+    /// Ends the open chat's backend, keeping one that hasn't been used yet.
+    private func replaceSession() {
+        if hiddenAt != nil || session?.isFresh != true { close() }
+        warmUp()
+    }
+
+    /// T3 delivers a reply in paragraphs. Each one runs out quickly instead of appearing at once.
+    private func show(_ text: String, in id: Message.ID) {
+        arrived = text
+        guard writing == nil else { return }
+        writing = Task {
+            while let index = messages.firstIndex(where: { $0.id == id }), messages[index].text != arrived {
+                let shown = messages[index].text
+                // T3 can also replace what it sent, which has nothing to run on from.
+                let next = arrived.hasPrefix(shown)
+                    ? String(arrived.prefix(shown.count + max(12, (arrived.count - shown.count) / 4))) : arrived
+                messages[index].text = next
+                messages[index].blocks = MarkdownView.parse(next)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            writing = nil
+        }
+    }
+
+    /// Adds the text to the message as a Markdown quote, with room to reply under it.
+    func quote(_ text: String) {
+        let quoted = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
+        let written = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = (written.isEmpty ? "" : written + "\n\n") + quoted + "\n\n"
+    }
+
+    /// Splits a sent message into its quotes and the text around them.
+    static func parts(of text: String) -> [(text: String, quoted: Bool)] {
+        var parts: [(text: String, quoted: Bool)] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let quoted = line == ">" || line.hasPrefix("> ")
+            let content = quoted ? String(line.dropFirst(2)) : String(line)
+            if let last = parts.last, last.quoted == quoted {
+                parts[parts.count - 1].text += "\n" + content
+            } else {
+                parts.append((content, quoted))
+            }
+        }
+        return parts.map { ($0.text.trimmingCharacters(in: .newlines), $0.quoted) }.filter { !$0.0.isEmpty }
+    }
+
+    func send() {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, !prompt.isEmpty else { return }
+        if T3Code.isInstalled, let next = T3Code.request(in: prompt) { return move(saying: next) }
+        let choice = choice
+        let previous = lastUsed
+        let started = Date()
+        error = nil
+        draft = ""
+        messages.append(Message(text: prompt, fromUser: true, change: change(to: choice)))
+        lastUsed = choice
+        save()
+        busy = true
+        Task {
+            defer {
+                busy = false
+                save()
+                renewSession()
+                resetIfExpired()
+            }
+            do {
+                let active = try session ?? T3Session()
+                session = active
+                let earlier = active.hasMessages ? [] : messages.dropLast().map { ($0.text, $0.fromUser) }
+                var reply: Message.ID?
+                let result = try await active.send(KeptChat.prompt(prompt, after: earlier),
+                                                   to: choice) { [weak self] text in
+                    guard let self, !text.isEmpty || reply != nil else { return }
+                    if reply == nil {
+                        let message = Message(text: "", fromUser: false)
+                        reply = message.id
+                        messages.append(message)
+                    }
+                    if let reply { show(text, in: reply) }
+                }
+                let seconds = Int(Date().timeIntervalSince(started).rounded())
+                await writing?.value
+                if let index = messages.firstIndex(where: { $0.id == reply }) { messages[index].seconds = seconds }
+                if result.status == "waiting" {
+                    error = "T3 is waiting for your answer. Send a follow-up below."
+                } else if result.status != "completed" {
+                    error = result.error ?? "The T3 run ended with status \(result.status)."
+                }
+            } catch {
+                self.error = error.localizedDescription
+                draft = prompt
+                // Nothing was sent, so the next try can start over with a new backend.
+                if session?.hasMessages != true { close() }
+                messages.removeLast()
+                lastUsed = previous
+            }
+        }
+    }
+}

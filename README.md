@@ -1,0 +1,27 @@
+# Quick Chat
+
+A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** or a click outside it to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Highlight text in the conversation and click **Quote** to reply to just that part.
+
+Click the model button or press **⌘K** to choose the model and thinking level together. The list covers every provider that is enabled and signed in, such as Claude and Codex. From the keyboard, type to search, press **Return** to pick the model, then use the arrow keys for its thinking level. You can switch models during a chat.
+
+Models with a faster setting, such as Claude Opus 5.5 and the GPT models, show **Fast Mode** under their thinking levels. Click it or press **⌘F** anywhere in the panel. A bolt on the model button shows that it is on. It starts off and is remembered for each model, because faster replies can cost more or use up your plan sooner.
+
+**Models and Accounts…** in the menu, or the gear in the model list, opens T3’s own Providers page. Add providers, custom models and accounts there. Quick Chat keeps its own copy of these settings. It starts with the ones from T3 Code, if you have it, and later changes in either app don’t affect the other. Signing in or out of a provider such as Claude or Codex applies to your whole Mac.
+
+Until you choose a model, Quick Chat uses a fast one: Claude Sonnet 5.5 on Low, or Claude Haiku 5.5 or GPT-6 Luna if Sonnet isn’t available. Replies appear as they are written, over the same live connection T3 Code uses. The local backend starts when you open the panel and stops when the chat resets.
+
+Settings are in the Quick Chat icon in the menu bar. You can also right-click the panel or press **⌘,**. **Clear Hidden Chat After** sets how long a chat stays open once it is hidden, from one minute to two hours, or **Never**. The default is 30 minutes. A running reply can finish before the chat resets.
+
+**Keep Recent Chats** sets how many earlier chats you can reopen, up to 20. The default is **None**. Press **⇧Tab** to browse them in a sidebar: the arrow keys or **Tab** move through **New Chat**, the open chat and the recent ones, with a preview of each. **Return** opens one and **⌘⌫** deletes it permanently. **⇧Tab** or the button at the top of the sidebar closes it, and **Esc** hides Quick Chat. They are also under **Recent Chats** in the menu. You can continue them with any model. Each one is deleted 7 days after you last had it open. Older ones also go as new ones replace them, and choosing a lower number deletes the extras right away. Only the text of these chats is stored, in `~/Library/Application Support/Quick Chat`. The first message after reopening a chat sends its earlier messages to the chosen model as context.
+
+If the T3 Code app is installed, you can keep a chat for good by moving it there. Open the sidebar with **⇧Tab** and press **⌘T** to move the chat that is showing. To move the open chat, you can also just say it: “move this to T3 Code”, “make this permanent”, or `/t3` followed by your next message. The chat becomes a T3 Code thread under **No project**, which opens with the conversation so far and uses the model shown in Quick Chat. It then leaves Quick Chat. Only the text of the conversation moves, and starting the thread uses one model reply.
+
+Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace. Quick Chat clears its T3 workspace and history after a normal reset. The provider’s CLI and the model provider can retain their own logs and session data.
+
+## Install
+
+See [INSTALL.md](INSTALL.md).
+
+## License
+
+[MIT](LICENSE). Quick Chat is a separate project from T3 Code and isn’t made by its team. [THIRD-PARTY.md](THIRD-PARTY.md) covers the two icons it borrows.

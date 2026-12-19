@@ -1,0 +1,824 @@
+import SwiftUI
+
+struct ChatView: View {
+    private enum Field { case composer, search }
+
+    @ObservedObject var chat: Chat
+    @FocusState private var focus: Field?
+    @State private var selection: Selection?
+
+    /// Text highlighted in the conversation, with its first and last lines in the panel's coordinates.
+    private struct Selection {
+        let text: String
+        let first: CGRect
+        let last: CGRect
+    }
+
+    static let sidebarWidth: CGFloat = 200
+    private static let lineHeight: CGFloat = 22
+
+    private let shape = RoundedRectangle(cornerRadius: Glass.radius, style: .continuous)
+    private var previewing: Bool { chat.browsing && !chat.preview.isEmpty }
+    /// The sidebar shows something other than the open chat.
+    private var aside: Bool { previewing || chat.browsesNewChat }
+    private var hasConversation: Bool { aside || !chat.messages.isEmpty || chat.error != nil }
+    private var canSend: Bool {
+        !chat.busy && !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if chat.browsing {
+                sidebar
+                divider
+            }
+            main.frame(width: chat.pinnedWidth)
+        }
+        // The right edge stays put, so the sidebar slides out from behind the left one.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        // Brighter than the system's text colors, which fade on clear glass over a white page.
+        .foregroundStyle(.white, Color.white.opacity(0.74))
+        .background(Graphite())
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.10)],
+                               startPoint: .top, endPoint: .bottom))
+                .allowsHitTesting(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            claimFocus()
+        }
+        // At launch the panel becomes key before this view can hear about it.
+        .onAppear(perform: claimFocus)
+        .onChange(of: chat.picking) { focus = chat.picking ? .search : .composer }
+        .onChange(of: chat.browsing) { claimFocus() }
+        .onChange(of: focus) {
+            if focus != nil { selection = nil }
+            if focus == .composer && chat.picking { chat.closePicker() }
+        }
+        // A new chat is ready for typing, even if text was highlighted in the last one.
+        .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
+        // Posted once the highlighting is finished, not while dragging.
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard let text = note.object as? NSTextView, text.window is ChatPanel else { return }
+            DispatchQueue.main.async { selection = chat.browsing || chat.picking ? nil : Self.selection(in: text) }
+        }
+    }
+
+    private var main: some View {
+        // The composer keeps its place, so the model button stays under the pointer while choosing.
+        VStack(spacing: 0) {
+            if hasConversation {
+                ZStack {
+                    conversation
+                        .opacity(chat.picking ? 0 : 1)
+                        .allowsHitTesting(!chat.picking)
+                        .accessibilityHidden(chat.picking)
+                    if chat.picking { modelPicker }
+                }
+                hairline
+            }
+            composer
+                .opacity(chat.browsing ? 0.6 : 1)
+                .disabled(chat.browsing)
+            if chat.picking && !hasConversation {
+                hairline
+                modelPicker
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: hasConversation ? .bottom : .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func claimFocus() {
+        selection = nil
+        // Setting the same value again does nothing, so clear it and let the field settle first.
+        focus = nil
+        DispatchQueue.main.async { focus = chat.browsing ? nil : chat.picking ? .search : .composer }
+    }
+
+    /// Only text being read can be quoted, not what is being typed.
+    private static func selection(in view: NSTextView) -> Selection? {
+        let range = view.selectedRange()
+        guard !view.isEditable, range.length > 0, let window = view.window, window.firstResponder === view,
+              let content = window.contentView else { return nil }
+        let text = (view.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        func frame(of range: NSRange) -> CGRect {
+            let onScreen = view.firstRect(forCharacterRange: range, actualRange: nil)
+            return content.convert(window.convertFromScreen(onScreen), from: nil)
+        }
+        return Selection(text: text, first: frame(of: range),
+                         last: frame(of: NSRange(location: NSMaxRange(range) - 1, length: 1)))
+    }
+
+    private func quote(_ text: String) {
+        chat.quote(text)
+        selection = nil
+        focus = .composer
+        // Focusing a field selects everything in it, and typing would then replace the quote.
+        DispatchQueue.main.async {
+            guard let editor = NSApp.windows.first(where: { $0 is ChatPanel })?.firstResponder as? NSTextView,
+                  editor.isEditable else { return }
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1)
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 4)
+                CloseButton { chat.closeSidebar() }
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
+            .padding(.top, 8)
+            recentList
+            let chosen = chat.browsed != nil && !chat.browsesNewChat
+            let movable = chat.canMove && chosen
+            if chosen {
+                hairline
+                VStack(spacing: 0) {
+                    if movable {
+                        sidebarAction("Move to T3 Code", keys: "⌘T") { chat.moveToT3() }
+                            .help("Keep this chat as a T3 Code thread (⌘T)")
+                            .disabled(chat.busy)
+                    }
+                    if chosen {
+                        sidebarAction("Delete Chat", keys: "⌘⌫") { chat.deleteBrowsed() }
+                            .help("Delete the selected chat permanently (⌘⌫)")
+                            .disabled(chat.busy && chat.browsesOpenChat)
+                    }
+                }
+                .padding(.vertical, 5)
+            }
+        }
+        .frame(width: Self.sidebarWidth - 1)
+        .background(Color.black.opacity(0.12))
+    }
+
+    private func sidebarAction(_ title: String, keys: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer(minLength: 4)
+                Text(keys)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var keepingHint: String {
+        if chat.keepCount == 0 { return "Press ⌘, to turn on Keep Recent Chats." }
+        if chat.browsable.isEmpty { return "Your chats appear here." }
+        return chat.keepCount == 1 ? "Keeping only your last chat. Press ⌘, to keep more."
+                                   : "Keeping your last \(chat.keepCount) chats for \(KeptChat.days) days."
+    }
+
+    private var recentList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !chat.browsable.isEmpty {
+                        NewChatRow(highlighted: chat.browsesNewChat) {
+                            if chat.messages.isEmpty { chat.closeSidebar() } else { chat.reset() }
+                        }
+                        .disabled(chat.busy)
+                        .id(Chat.newChat)
+                    }
+                    ForEach(chat.browsable) { kept in
+                        let open = kept.id == chat.current
+                        RecentRow(chat: kept, model: chat.models.first { $0.id == kept.model }, isOpen: open,
+                                  highlighted: kept.id == chat.browsed) {
+                            if open { chat.closeSidebar() } else { chat.reopen(kept) }
+                        }
+                        .disabled(chat.busy && !open)
+                    }
+                    Text(keepingHint)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, chat.browsable.isEmpty ? 0 : 10)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: chat.browsed) { if let id = chat.browsed { proxy.scrollTo(id) } }
+        }
+    }
+
+    // MARK: Conversation
+
+    private var conversation: some View {
+        let messages = aside ? chat.preview : chat.messages
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(messages) { message in
+                        messageView(message, latest: message.id == messages.last?.id)
+                    }
+                    if chat.busy && !aside {
+                        HStack(spacing: 8) {
+                            ProviderIcon(provider: chat.answering.provider, name: chat.answering.providerName)
+                            ShimmerText(text: chat.moving ? "Moving to T3 Code" : messages.last?.fromUser == false ? "Writing" : "Thinking")
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let error = chat.error, !aside {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Color.clear.frame(height: 1).id("latest")
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
+                // Part of the scrolling content, so the button stays with its text.
+                .overlay { GeometryReader { quoteButton(in: $0) } }
+            }
+            .coordinateSpace(.named("conversation"))
+            .onChange(of: messages.last?.text) { proxy.scrollTo("latest", anchor: .bottom) }
+            .onChange(of: chat.busy) { proxy.scrollTo("latest", anchor: .bottom) }
+            .onAppear { proxy.scrollTo("latest", anchor: .bottom) }
+        }
+    }
+
+    /// Above the highlighted text, or below it when there's no room.
+    @ViewBuilder private func quoteButton(in content: GeometryProxy) -> some View {
+        if let selection {
+            let size = CGSize(width: 76, height: 28)
+            let origin = content.frame(in: .global).origin
+            let scrolled = -content.frame(in: .named("conversation")).minY
+            let above = selection.first.minY - origin.y - size.height - 5
+            Button { quote(selection.text) } label: {
+                Label("Quote", systemImage: "text.quote")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: size.width, height: size.height)
+                    .background {
+                        Capsule().fill(Color(white: 0.36))
+                        Capsule().inset(by: 1).fill(Color(white: 0.20))
+                    }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            .help("Quote this in your message")
+            .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
+                    y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
+        }
+    }
+
+    @ViewBuilder private func messageView(_ message: Chat.Message, latest: Bool) -> some View {
+        if message.fromUser {
+            VStack(alignment: .trailing, spacing: 8) {
+                if let change = message.change {
+                    Text(change)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    let parts = Chat.parts(of: message.text)
+                    ForEach(parts.indices, id: \.self) { index in
+                        if parts[index].quoted {
+                            Text(parts[index].text)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 10)
+                                .overlay(alignment: .leading) {
+                                    Rectangle().fill(Color.primary.opacity(0.35)).frame(width: 2)
+                                }
+                        } else {
+                            Text(parts[index].text)
+                        }
+                    }
+                }
+                    .font(.system(size: 14))
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .padding(.leading, 90)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            Reply(message: message, latest: latest)
+        }
+    }
+
+    // MARK: Composer
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Message", text: $chat.draft, prompt: Text(" "), axis: .vertical)
+                .lineLimit(1...8)
+                .textFieldStyle(.plain)
+                .placeholder(aside ? (chat.moving ? "Moving to T3 Code…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
+                                 : chat.browsesOpenChat ? "Press Return to keep chatting…"
+                                 : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
+                             shown: chat.draft.isEmpty)
+                .font(.system(size: 16))
+                .focused($focus, equals: .composer)
+                .onSubmit { chat.send() }
+                .frame(minHeight: Self.lineHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    chat.draftGrowth = max(0, $0 - Self.lineHeight)
+                }
+                .padding(.horizontal, 8)
+
+            HStack(spacing: 6) {
+                Button { chat.picking ? chat.closePicker() : chat.openPicker() } label: {
+                    HStack(spacing: 6) {
+                        ProviderIcon(provider: chat.selected.provider, name: chat.selected.providerName, size: 13)
+                        Text(chat.selected.shortName).lineLimit(1)
+                        if let effort = chat.selectedEffort {
+                            Text(effort.label).foregroundStyle(.secondary)
+                        }
+                        if chat.isFast { Image(systemName: "bolt.fill").font(.system(size: 9)) }
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(chat.picking ? 180 : 0))
+                    }
+                }
+                .buttonStyle(Pill(active: chat.picking))
+                .accessibilityLabel("Model and thinking level")
+                .accessibilityValue([chat.selected.name, chat.selectedEffort?.label, chat.isFast ? "Fast" : nil].compactMap { $0 }.joined(separator: ", "))
+                .help("Choose model and thinking level (⌘K)")
+
+                Spacer(minLength: 0)
+                Button { chat.send() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(canSend ? Color.black : .secondary)
+                        .frame(width: 30, height: 30)
+                        .background(canSend ? Color.white.opacity(0.92) : Color.primary.opacity(0.10), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Send")
+                .help("Send (↩)")
+                .disabled(!canSend)
+            }
+            .frame(height: 30)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
+
+    // MARK: Model picker
+
+    private var modelPicker: some View {
+        HStack(spacing: 0) {
+            providerStrip
+            divider
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("Search models", text: $chat.query, prompt: Text(" "))
+                        .textFieldStyle(.plain)
+                        .placeholder("Search models…", shown: chat.query.isEmpty)
+                        .font(.system(size: 13))
+                        .focused($focus, equals: .search)
+                        .onSubmit { chat.confirm() }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 38)
+                hairline
+                modelList
+                limitNotice
+            }
+            divider
+            effortList
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color.primary.opacity(0.10)).frame(width: 1)
+    }
+
+    private var providerStrip: some View {
+        VStack(spacing: 4) {
+            stripButton(nil, label: "Favorites") {
+                Image(systemName: "star.fill").font(.system(size: 13))
+            }
+            ForEach(chat.providers) { provider in
+                stripButton(provider.id, label: provider.name) {
+                    ProviderIcon(provider: provider.id, name: provider.name, size: 17)
+                }
+            }
+            Spacer(minLength: 0)
+            Button { chat.manageModels?() } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14))
+                    .opacity(0.6)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Models and Accounts")
+            .help("Add models, providers and accounts")
+        }
+        .padding(6)
+        .frame(width: 48)
+    }
+
+    private func stripButton(_ provider: String?, label: String,
+                             @ViewBuilder icon: () -> some View) -> some View {
+        let active = chat.query.isEmpty && chat.provider == provider
+        return Button { chat.browse(provider) } label: {
+            icon()
+                .opacity(active ? 1 : 0.6)
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(active ? 0.13 : 0),
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(label)
+    }
+
+    private var modelList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(chat.listed) { model in
+                        modelRow(model).id(model.id)
+                    }
+                    if chat.hasOlder {
+                        Button { chat.showsOlder.toggle() } label: {
+                            HStack(spacing: 6) {
+                                Text(chat.showsOlder ? "Show less" : "Show more")
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .rotationEffect(.degrees(chat.showsOlder ? 180 : 0))
+                                Spacer(minLength: 0)
+                            }
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if chat.listed.isEmpty {
+                        Text(chat.query.isEmpty ? "No favorites yet" : "No models found")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 32)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(6)
+            }
+            .onChange(of: chat.highlighted) {
+                if let id = chat.highlighted { proxy.scrollTo(id) }
+            }
+            .onAppear { proxy.scrollTo(chat.selected.id) }
+        }
+    }
+
+    private func modelRow(_ model: ChatModel) -> some View {
+        ModelRow(model: model, selected: model.id == chat.selected.id, favorite: chat.favorites.contains(model.id),
+                 highlighted: model.id == chat.highlighted, active: chat.column == .models,
+                 choose: { chat.choose(model) }, toggleFavorite: { chat.toggleFavorite(model) })
+    }
+
+    @ViewBuilder private var limitNotice: some View {
+        let model = chat.listed.first { $0.id == chat.highlighted } ?? chat.selected
+        if let date = model.limitedUntil {
+            hairline
+            Text("\(model.providerName) limit resets \(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .frame(height: 30)
+        }
+    }
+
+    private var effortList: some View {
+        VStack(spacing: 0) {
+            effortRows
+            if chat.selected.speed != nil {
+                hairline
+                fastRow.padding(6)
+            }
+        }
+        .frame(width: 164)
+        .background(Color.primary.opacity(0.04))
+    }
+
+    private var fastRow: some View {
+        Button { chat.toggleFast() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: chat.isFast ? "bolt.fill" : "bolt").font(.system(size: 11))
+                Text("Fast Mode")
+                    .font(.system(size: 13, weight: chat.isFast ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if chat.isFast {
+                    Checkmark()
+                } else {
+                    Text("⌘F").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .modifier(PickerRow(highlighted: chat.isFast, active: false))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Fast Mode")
+        .accessibilityAddTraits(chat.isFast ? .isSelected : [])
+        .help("Quicker replies from \(chat.selected.name). It can cost more or use up your plan sooner. (⌘F)")
+    }
+
+    private var effortRows: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(chat.selected.efforts, id: \.id) { effort in
+                    effortRow(effort)
+                }
+                if chat.selected.efforts.isEmpty {
+                    Text("No thinking levels")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 14)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(6)
+        }
+    }
+
+    private func effortRow(_ effort: ChatModel.Effort) -> some View {
+        let selected = effort.id == chat.selectedEffort?.id
+        return Button { chat.effort = effort.id } label: {
+            HStack(spacing: 8) {
+                Text(effort.label)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if selected {
+                    Checkmark()
+                } else if effort.isDefault == true {
+                    Text("Default").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            }
+            .modifier(PickerRow(highlighted: selected, active: chat.column == .efforts))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(effort.label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct CloseButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 26)
+                .background(Color.primary.opacity(hovered ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("Close Sidebar")
+        .help("Close the sidebar (⇧Tab)")
+    }
+}
+
+private struct NewChatRow: View {
+    let highlighted: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack {
+                Text("New Chat").font(.system(size: 13))
+                Spacer(minLength: 4)
+                Text("⌘N").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .modifier(PickerRow(highlighted: highlighted, active: true, radius: Glass.radius - 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New Chat")
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+}
+
+private struct RecentRow: View {
+    let chat: KeptChat
+    let model: ChatModel?
+    let isOpen: Bool
+    let highlighted: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chat.title).font(.system(size: 13))
+                Text([model?.shortName, isOpen ? "Open" : chat.lastUsed?.formatted(.relative(presentation: .named))]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(PickerRow(highlighted: highlighted, active: true, height: 46, radius: Glass.radius - 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(chat.title)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+}
+
+private struct Checkmark: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 11, weight: .semibold))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct Reply: View {
+    let message: Chat.Message
+    let latest: Bool
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MarkdownView(blocks: message.blocks)
+            HStack(spacing: 4) {
+                CopyButton(text: message.text, label: "Copy message")
+                if let seconds = message.seconds {
+                    Text("Worked for " + (seconds < 60 ? "\(max(seconds, 1))s" : "\(seconds / 60)m \(seconds % 60)s"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, -6)
+            .opacity(latest || hovered ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+}
+
+private struct ModelRow: View {
+    let model: ChatModel
+    let selected: Bool
+    let favorite: Bool
+    let highlighted: Bool
+    let active: Bool
+    let choose: () -> Void
+    let toggleFavorite: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                ProviderIcon(provider: model.provider, name: model.providerName, size: 13)
+                Text(model.shortName)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(model.limitedUntil == nil ? .primary : .secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if selected { Checkmark() }
+            }
+            .padding(.trailing, 24)
+            .modifier(PickerRow(highlighted: highlighted, active: active))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .overlay(alignment: .trailing) {
+            Button(action: toggleFavorite) {
+                Image(systemName: favorite ? "star.fill" : "star")
+                    .font(.system(size: 11))
+                    // Clear instead of hidden, so VoiceOver can always reach the star.
+                    .foregroundStyle(favorite ? Color(red: 0.96, green: 0.73, blue: 0.26)
+                                     : hovered || highlighted ? Color.white.opacity(0.55) : .clear)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 5)
+            .accessibilityLabel((favorite ? "Remove " : "Add ") + model.name + (favorite ? " from favorites" : " to favorites"))
+            .help(favorite ? "Remove from favorites" : "Add to favorites")
+        }
+        .onHover { hovered = $0 }
+    }
+}
+
+/// A row is strongest in the column the arrow keys control.
+private struct PickerRow: ViewModifier {
+    let highlighted: Bool
+    let active: Bool
+    var height: CGFloat = 32
+    var radius: CGFloat = 10
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 10)
+            .frame(height: height)
+            .background(Color.primary.opacity(highlighted ? (active ? 0.16 : 0.07) : hovered ? 0.07 : 0),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+    }
+}
+
+/// Clear smoked glass. The gray layer mutes the color of whatever shows through, and the tint
+/// stays light so the panel never looks solid.
+private struct Graphite: View {
+    var body: some View {
+        ZStack {
+            Glass()
+            Color(white: 0.5).opacity(0.55).blendMode(.saturation)
+            Color(white: 0.07).opacity(0.22)
+        }
+    }
+}
+
+/// The panel's only surface. Masking the blur itself keeps its corners identical to the border's.
+private struct Glass: NSViewRepresentable {
+    static let radius: CGFloat = 26
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        // Continuous corners start curving about 1.53 radii from each corner.
+        let inset = ceil(Self.radius * 1.53)
+        let size = NSSize(width: inset * 2 + 1, height: inset * 2 + 1)
+        let mask = NSImage(size: size, flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).path(in: rect).cgPath)
+            context.fillPath()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        mask.resizingMode = .stretch
+        view.maskImage = mask
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+private extension View {
+    /// macOS ignores the color of a text field's own prompt, which is too faint to read on clear glass.
+    func placeholder(_ text: String, shown: Bool) -> some View {
+        background(alignment: .leading) {
+            if shown {
+                Text(text).foregroundStyle(Color.white.opacity(0.74)).lineLimit(1).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct Pill: ButtonStyle {
+    let active: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Color.primary.opacity(configuration.isPressed || active ? 0.18 : 0.10), in: Capsule())
+            .contentShape(Capsule())
+    }
+}

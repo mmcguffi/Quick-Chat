@@ -1,0 +1,228 @@
+import Foundation
+
+struct ChatModel: Identifiable, Hashable {
+    struct Effort: Decodable, Hashable {
+        let id: String
+        let label: String
+        let isDefault: Bool?
+    }
+
+    /// T3's setting for quicker, costlier answers. Codex names its tiers, the others just turn it on or off.
+    struct Speed: Hashable {
+        let option: String
+        var normalTier: String?
+        var fastTier: String?
+    }
+
+    let provider: String
+    let providerName: String
+    let slug: String
+    let name: String
+    let legacy: Bool
+    let effortOption: String?
+    let efforts: [Effort]
+    /// Nil when the model has only one speed.
+    var speed: Speed?
+    /// When the provider's used-up allowance returns. Nil while the model is usable.
+    let limitedUntil: Date?
+
+    var id: String { provider + "/" + slug }
+
+    /// The provider's icon already says which family this is.
+    var shortName: String {
+        for family in ["Claude ", "GPT-", "Gemini "] where name.hasPrefix(family) {
+            return String(name.dropFirst(family.count))
+        }
+        return name
+    }
+
+    func effort(preferring saved: String) -> Effort? {
+        efforts.first { $0.id == saved } ?? efforts.first { $0.isDefault == true } ?? efforts.first
+    }
+}
+
+/// A model with the settings to run it with.
+struct ModelChoice: Hashable {
+    let model: ChatModel
+    let effort: ChatModel.Effort?
+    let fast: Bool
+
+    /// The settings as T3 names them.
+    var options: [(id: String, value: Any)] {
+        var options: [(id: String, value: Any)] = []
+        if let option = model.effortOption, let effort { options.append((option, effort.id)) }
+        if let speed = model.speed {
+            options.append((speed.option, (fast ? speed.fastTier : speed.normalTier) ?? fast))
+        }
+        return options
+    }
+}
+
+/// Quick Chat's own providers and models, kept in the same format T3 uses.
+enum ModelCatalog {
+    private struct Provider: Decodable {
+        struct Auth: Decodable { let status: String? }
+        struct Limits: Decodable {
+            struct Window: Decodable {
+                let kind: String?
+                let usedPercent: Double?
+                let resetsAt: String?
+            }
+            let windows: [Window]?
+        }
+        struct Model: Decodable {
+            struct Capabilities: Decodable { let optionDescriptors: [Option]? }
+            struct Option: Decodable {
+                let id: String
+                let type: String?
+                let options: [ChatModel.Effort]?
+
+                var speed: ChatModel.Speed? {
+                    if id == "fastMode", type == "boolean" { return .init(option: id) }
+                    guard id == "serviceTier", let options,
+                          let fast = options.first(where: { ["fast", "priority"].contains($0.id) || $0.label == "Fast" }),
+                          let normal = options.first(where: { $0.isDefault == true }), normal != fast else { return nil }
+                    return .init(option: id, normalTier: normal.id, fastTier: fast.id)
+                }
+            }
+            let slug: String
+            let name: String
+            let isLegacy: Bool?
+            let capabilities: Capabilities?
+        }
+
+        let instanceId: String
+        let displayName: String
+        let enabled: Bool
+        let installed: Bool
+        let auth: Auth?
+        let usageLimits: Limits?
+        let models: [Model]
+    }
+
+    private struct Settings: Decodable {
+        struct Favorite: Decodable {
+            let provider: String
+            let model: String
+        }
+        let favorites: [Favorite]?
+    }
+
+    private static let home = URL.applicationSupportDirectory.appending(path: "Quick Chat/T3")
+    private static let settings = home.appending(path: "userdata/settings.json")
+    private static let caches = home.appending(path: "caches")
+
+    /// Default models, quickest first. Sonnet finishes typical answers soonest because it also keeps them short.
+    private static let quick = ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6-luna"]
+    static let defaultEffort = "low"
+
+    /// Stands in until T3 has reported its models.
+    private static let fallback = ChatModel(provider: "claudeAgent", providerName: "Claude", slug: quick[0],
+                                            name: "Claude Sonnet 5.5", legacy: false, effortOption: "effort",
+                                            efforts: [.init(id: defaultEffort, label: "Low", isDefault: true)],
+                                            limitedUntil: nil)
+
+    /// The quickest model that can be used right now.
+    static func preferred(in models: [ChatModel]) -> ChatModel {
+        let usable = models.filter { $0.limitedUntil == nil }
+        return quick.lazy.compactMap { slug in usable.first { $0.slug == slug } }.first
+            ?? usable.first { !$0.legacy } ?? models.first { !$0.legacy } ?? models.first ?? fallback
+    }
+
+    /// Where the settings window's server keeps its data.
+    static func createHome() throws -> URL {
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        return home
+    }
+
+    /// Starts with the providers, favorites and models from T3 Code, if it is there. Later changes stay separate.
+    static func importFromT3Code() {
+        let t3 = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".t3")
+        guard !FileManager.default.fileExists(atPath: settings.path),
+              let data = try? Data(contentsOf: t3.appending(path: "userdata/settings.json")),
+              let found = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (try? createHome()) != nil else { return }
+        write(found.filter { ["providerInstances", "favorites"].contains($0.key) }, to: home)
+        update(from: t3)
+    }
+
+    static func providers() -> NSDictionary? {
+        guard let data = try? Data(contentsOf: settings),
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return saved["providerInstances"] as? NSDictionary ?? [:]
+    }
+
+    /// Gives a chat's backend the same providers, and the keys saved for them.
+    static func copySettings(to backend: URL) throws {
+        let userdata = backend.appending(path: "userdata")
+        try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
+        if let providers = providers() { write(["providerInstances": providers], to: backend) }
+        let secrets = home.appending(path: "userdata/secrets")
+        if FileManager.default.fileExists(atPath: secrets.path) {
+            try FileManager.default.createSymbolicLink(at: userdata.appending(path: "secrets"), withDestinationURL: secrets)
+        }
+    }
+
+    private static func write(_ settings: [String: Any], to home: URL) {
+        let userdata = home.appending(path: "userdata")
+        try? FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
+        try? JSONSerialization.data(withJSONObject: settings)
+            .write(to: userdata.appending(path: "settings.json"), options: .atomic)
+    }
+
+    /// Each T3 server checks its providers when it starts and writes down the models they offer.
+    static func update(from server: URL) {
+        try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+        for (file, provider) in reported(in: server.appending(path: "caches")) where !provider.models.isEmpty {
+            try? Data(contentsOf: file).write(to: caches.appending(path: file.lastPathComponent), options: .atomic)
+        }
+    }
+
+    private static func reported(in folder: URL) -> [(file: URL, provider: Provider)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { file in
+            (try? JSONDecoder().decode(Provider.self, from: Data(contentsOf: file))).map { (file, $0) }
+        }
+    }
+
+    static func load() -> [ChatModel] {
+        let providers = reported(in: caches).map(\.provider)
+            .filter { $0.enabled && $0.installed && $0.auth?.status != "unauthenticated" }
+            .sorted { $0.displayName < $1.displayName }
+        let models = providers.flatMap { provider in
+            let limit = limitReset(provider.usageLimits)
+            return provider.models.map { model in
+                let options = model.capabilities?.optionDescriptors ?? []
+                let effort = options.first { ["effort", "reasoningEffort"].contains($0.id) }
+                return ChatModel(provider: provider.instanceId, providerName: provider.displayName,
+                                 slug: model.slug, name: displayName(model.name), legacy: model.isLegacy == true,
+                                 effortOption: effort?.id, efforts: effort?.options ?? [],
+                                 speed: options.lazy.compactMap(\.speed).first, limitedUntil: limit)
+            }
+        }
+        return models.isEmpty ? [fallback] : models
+    }
+
+    static func favorites() -> [String] {
+        guard let data = try? Data(contentsOf: settings),
+              let saved = try? JSONDecoder().decode(Settings.self, from: data) else { return [] }
+        return saved.favorites?.map { $0.provider + "/" + $0.model } ?? []
+    }
+
+    private static func limitReset(_ limits: Provider.Limits?) -> Date? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return limits?.windows?
+            .filter { ["session", "weekly"].contains($0.kind) && ($0.usedPercent ?? 0) >= 100 }
+            .compactMap { $0.resetsAt.flatMap(parser.date) }
+            .filter { $0 > Date() }
+            .max()
+    }
+
+    /// Codex reports "GPT-6.2-Sol" for some models and "GPT-6.1 Terra" for others.
+    private static func displayName(_ name: String) -> String {
+        guard name.hasPrefix("GPT-") else { return name }
+        return "GPT-" + name.dropFirst(4).replacingOccurrences(of: "-", with: " ")
+    }
+}
