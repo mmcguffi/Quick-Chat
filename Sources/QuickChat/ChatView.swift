@@ -521,6 +521,15 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .frame(height: 30)
+        } else if !chat.unsupported.isEmpty {
+            hairline
+            Text("Not offered, as copies of chats could be kept: \(chat.unsupported.formatted(.list(type: .and)))")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
     }
 

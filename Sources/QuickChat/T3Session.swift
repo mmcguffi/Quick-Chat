@@ -31,17 +31,17 @@ final class T3Session {
 
     init() throws {
         try T3CLI.checkInstalled()
-        folder = try ChatFolder.create()
+        folder = try ChatFolder.create(accounts: ModelCatalog.accounts())
         do {
             try ModelCatalog.copySettings(to: base)
         } catch {
-            try? FileManager.default.removeItem(at: folder.url)
+            delete()
             throw error
         }
     }
 
     /// Keeps the models this backend found, so new ones show up in the picker.
-    func saveModels() { ModelCatalog.update(from: base) }
+    func saveModels() { ModelCatalog.update(fromChat: base) }
 
     /// Closed chats that are still being deleted.
     private static var closing: [ChatFolder] = []
@@ -50,9 +50,9 @@ final class T3Session {
     func close() {
         closed = true
         connection?.close()
-        Self.closing.removeAll { !$0.exists }
+        Self.closing.removeAll(where: \.isSettled)
         Self.closing.append(folder)
-        folder.markClosing()
+        folder.markClosed()
         if stopping { server.stop() } else { delete() }
     }
 
@@ -62,16 +62,13 @@ final class T3Session {
 
     /// Waits briefly for closed chats, so quitting right after one ends leaves nothing behind.
     static func finishClosing() async {
-        for _ in 0..<80 where closing.contains(where: \.exists) { try? await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<80 where closing.contains(where: { !$0.isSettled }) { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    /// Deletes chats that an earlier run quit or crashed too soon to clear.
+    /// Deletes what earlier chats left, after a crash or a problem.
     static func removeLeftovers() {
         Task.detached(priority: .utility) {
-            for folder in ChatFolder.leftovers() {
-                folder.stopBackend()
-                folder.delete()
-            }
+            for folder in ChatFolder.leftovers() { folder.delete() }
         }
     }
 
@@ -137,7 +134,7 @@ final class T3Session {
             throw error
         }
         hasMessages = true
-        return await withCheckedContinuation { continuation in
+        let reply = await withCheckedContinuation { continuation in
             if let result = turn?.result {
                 turn = nil
                 continuation.resume(returning: result)
@@ -145,6 +142,8 @@ final class T3Session {
                 turn?.finished = continuation
             }
         }
+        if reply.status == "completed" { folder.markUsed(choice.model.driver) }
+        return reply
     }
 
     /// Ends the current reply, or the next one if T3 hasn't started it yet.
@@ -235,7 +234,7 @@ final class T3Session {
         guard !closed else { throw CancellationError() }
         try await server.start { [folder] in
             // After an unexpected exit, the chat is deleted once it is closed.
-            if folder.isClosing { folder.delete() }
+            if folder.isClosed { folder.delete() }
         }
         let project = T3Server.id()
         try await server.post("api/projects/mutate", [

@@ -283,6 +283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return Layout(height: hasConversation ? 420 : picking ? 390 + growth : nil, sidebar: browsing,
                                   growth: growth)
                 }
+                // The panel starts out compact, but there can already be something to show.
+                .prepend(Layout(height: nil, sidebar: false, growth: 0))
                 .removeDuplicates()
                 .dropFirst()
                 // Let the new content appear first, so the panel never grows around the old one.
@@ -357,6 +359,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
+        if !ChatFolder.problems().isEmpty {
+            add("Deletion Problem…", #selector(showProblems), to: menu)
+            menu.addItem(.separator())
+        }
         add("Open Quick Chat", #selector(openPanel), to: menu, key: " ", [.command, .shift])
         add("New Chat", #selector(startNewChat), to: menu, key: "n").isEnabled = !chat.busy
         if chat.busy, !chat.moving { add("Stop Reply", #selector(stopReply), to: menu, key: ".").isEnabled = !chat.stopping }
@@ -420,6 +426,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openPanel() { show() }
+
+    @objc private func showProblems() {
+        let problems = ChatFolder.problems()
+        guard !problems.isEmpty else { return }
+        hide()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = problems.count == 1 ? "A chat may not be fully deleted"
+            : "\(problems.count) chats may not be fully deleted"
+        // Several chats usually have the same problem.
+        let reasons = problems.flatMap(\.reasons).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        alert.informativeText = reasons.prefix(6).joined(separator: "\n\n")
+            + "\n\nAn update to one of these tools may have changed where it saves chats."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: "Stop Warning")
+        NSApp.activate()
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: T3Session.removeLeftovers()
+        case .alertThirdButtonReturn: for problem in problems { problem.folder.forget() }
+        default: break
+        }
+    }
 
     @objc private func moveToT3() { chat.moveToT3() }
 

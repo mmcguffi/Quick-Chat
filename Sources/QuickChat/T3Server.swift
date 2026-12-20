@@ -62,7 +62,7 @@ final class T3Server {
         let deadline = Date().addingTimeInterval(30)
         while isRunning, Date() < deadline {
             // Until it is ready, the server refuses connections and then answers 503.
-            if let (data, response) = try? await URLSession.shared.data(for: request),
+            if let (data, response) = try? await URLSession.local.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200,
                let token = Self.field("access_token", in: data) {
                 access = token
@@ -81,7 +81,7 @@ final class T3Server {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(Self.protocolVersion, forHTTPHeaderField: "x-t3-orchestration-protocol")
         request.httpBody = try body.map { try JSONSerialization.data(withJSONObject: $0) }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.local.data(for: request)
         guard let status = (response as? HTTPURLResponse)?.statusCode, 200..<300 ~= status else {
             throw T3CLI.Failure(Self.field("message", in: data) ?? "Quick Chat’s local T3 backend refused a request.")
         }
@@ -102,7 +102,7 @@ final class T3Server {
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["credential": secret])
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (_, response) = try await URLSession.local.data(for: request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               let headers = response.allHeaderFields as? [String: String] else {
             throw T3CLI.Failure("Quick Chat couldn’t open T3’s settings. Try again.")
@@ -113,4 +113,9 @@ final class T3Server {
     private static func field(_ name: String, in data: Data) -> String? {
         (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?[name] as? String
     }
+}
+
+extension URLSession {
+    /// Keeps nothing on disk.
+    static let local = URLSession(configuration: .ephemeral)
 }

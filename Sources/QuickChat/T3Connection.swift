@@ -15,7 +15,7 @@ final class T3Connection {
         address.scheme = "ws"
         address.queryItems = [.init(name: "orchestrationProtocol", value: T3Server.protocolVersion),
                               .init(name: "wsTicket", value: ticket)]
-        socket = URLSession.shared.webSocketTask(with: address.url!)
+        socket = URLSession.local.webSocketTask(with: address.url!)
         socket.maximumMessageSize = 64 << 20
         socket.resume()
         Task { [weak self, socket] in

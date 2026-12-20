@@ -6,7 +6,7 @@ While a reply is being written, the send button turns into a red stop button. Cl
 
 The message box shows Markdown as you type or paste it, like T3 Code’s: quotes get a bar, code blocks get a box with colored code, and marks such as `**` hide until the cursor is next to them. The text you send stays exactly as you wrote it. Inside a code block, **Return** adds a line, and **⌘Return** sends from anywhere.
 
-Click the model button or press **⌘K** to choose the model and thinking level together. The list covers every provider that is enabled and signed in, such as Claude and Codex. From the keyboard, type to search, press **Return** to pick the model, then use the arrow keys for its thinking level. You can switch models during a chat.
+Click the model button or press **⌘K** to choose the model and thinking level together. The list covers the Claude and Codex accounts that are enabled and signed in. From the keyboard, type to search, press **Return** to pick the model, then use the arrow keys for its thinking level. You can switch models during a chat.
 
 Models with a faster setting, such as Claude Opus 5.5, Claude Opus 5 and the GPT models, show **Fast Mode** under their thinking levels. Click it or press **⌘F** anywhere in the panel. A bolt on the model button shows that it is on. It starts off and is remembered for each model, because faster replies cost more: Claude takes them from your [usage credits](https://code.claude.com/docs/en/fast-mode), not your plan, and GPT models use up your plan sooner.
 
@@ -20,7 +20,18 @@ Settings are in the Quick Chat icon in the menu bar. You can also right-click th
 
 If the T3 Code app is installed, you can keep a chat for good by moving it there. Open the sidebar with **⇧Tab** and press **⌘T** to move the chat that is showing. To move the open chat, you can also just say it: “move this to T3 Code”, “make this permanent”, or `/t3` followed by your next message. The chat becomes a T3 Code thread under **No project**, which opens with the conversation so far and uses the model shown in Quick Chat. It then leaves Quick Chat. Only the text of the conversation moves, and starting the thread uses one model reply.
 
-Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace. When a chat ends, Quick Chat deletes that workspace and T3’s database, along with the session files and records that Claude Code and Codex saved for it on this Mac. After a crash, it does this the next time it starts. Other providers’ tools may keep their own session files. Backups made while a chat was open can still include it, and the model provider keeps what its own policy says.
+Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace.
+
+### What happens to a chat when it ends
+
+Quick Chat deletes the chat’s workspace and T3’s database, along with the sessions that Claude Code and Codex saved for it on this Mac. It then checks that they are gone.
+
+- **Nothing is forgotten.** A record of each chat, without its text, is written before the chat starts and goes only once every copy is gone. After a crash or a restart, Quick Chat finishes the job the next time it starts.
+- **Changes are noticed.** If an update to Claude Code or Codex moves where chats are saved, or a copy can’t be deleted, Quick Chat says so and adds **Deletion Problem…** to its menu.
+- **Other chats are safe.** Each chat has a random ID. Quick Chat only deletes files named after that ID or its sessions, and has Codex itself remove its own records. Files that merely mention a chat are reported, not deleted. T3 Code’s data is never touched.
+- **Only Claude and Codex models are offered.** Other tools could keep copies that Quick Chat doesn’t know how to delete.
+
+Backups made while a chat was open can still include it, and the model provider keeps what its own policy says. Recent chats, if you keep any, stay until they expire.
 
 ## Install
 

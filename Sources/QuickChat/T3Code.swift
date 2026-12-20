@@ -41,11 +41,10 @@ enum T3Code {
     /// Starts the thread and returns a link that opens it.
     static func start(title: String, message: String, choice: ModelChoice) async throws -> URL? {
         try T3CLI.checkInstalled()
-        let temporary = FileManager.default.temporaryDirectory.appending(path: "quick-chat-move-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let cli = T3CLI(folder: temporary, temporary: temporary)
+        // The thread belongs to T3 Code, so only this folder is temporary.
+        let folder = try ChatFolder.create(accounts: [])
+        defer { Task.detached { folder.delete() } }
+        let cli = T3CLI(folder: folder.url, temporary: folder.url)
 
         var command = ["thread", "start", "--json", "--title", title, "--provider", choice.model.provider,
                        "--model", choice.model.slug]

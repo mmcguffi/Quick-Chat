@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -23,6 +24,8 @@ final class Chat: ObservableObject {
 
     @Published private(set) var models: [ChatModel]
     @Published private(set) var favorites: [String] = []
+    /// Providers that aren't offered because they could keep copies of chats.
+    @Published private(set) var unsupported: [String] = []
     @Published private(set) var picking = false
     @Published private(set) var column = PickerColumn.models
     /// The provider being browsed. Nil shows favorites.
@@ -48,6 +51,7 @@ final class Chat: ObservableObject {
     /// Busy turning a chat into a T3 Code thread.
     @Published private(set) var moving = false
     var onMoved: ((URL?) -> Void)?
+    private var problems: AnyCancellable?
     @Published var model: String {
         didSet { UserDefaults.standard.set(model, forKey: "t3Model") }
     }
@@ -165,7 +169,13 @@ final class Chat: ObservableObject {
         ModelCatalog.importFromT3Code()
         models = ModelCatalog.load()
         favorites = Self.savedFavorites()
+        unsupported = ModelCatalog.unsupported()
         model = UserDefaults.standard.string(forKey: "t3Model") ?? ""
+        // Earlier versions let the system save requests to the backend.
+        URLCache.shared.removeAllCachedResponses()
+        problems = NotificationCenter.default.publisher(for: ChatFolder.problemsChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.warnAboutProblems() }
         T3Session.removeLeftovers()
         kept = KeptChat.load()
         trim()
@@ -186,9 +196,17 @@ final class Chat: ObservableObject {
         query = ""
     }
 
+    /// The menu has the details.
+    private func warnAboutProblems() {
+        guard messages.isEmpty, !busy else { return }
+        error = ChatFolder.problems().isEmpty ? nil
+            : "An earlier chat may not be fully deleted. Press ⌘, and choose Deletion Problem for details."
+    }
+
     private func loadModels() {
         models = ModelCatalog.load()
         favorites = Self.savedFavorites()
+        unsupported = ModelCatalog.unsupported()
     }
 
     /// Picks up what changed in the settings window. A chat's backend only reads its providers when it starts.

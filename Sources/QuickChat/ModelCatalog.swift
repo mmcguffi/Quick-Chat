@@ -15,6 +15,8 @@ struct ChatModel: Identifiable, Hashable {
     }
 
     let provider: String
+    /// The tool that runs it. Several providers can use the same one, with their own accounts.
+    let driver: String
     let providerName: String
     let slug: String
     let name: String
@@ -92,6 +94,8 @@ enum ModelCatalog {
         }
 
         let instanceId: String
+        private let driver: String?
+        var tool: String { driver ?? instanceId }
         let displayName: String
         let enabled: Bool
         let installed: Bool
@@ -117,7 +121,7 @@ enum ModelCatalog {
     static let defaultEffort = "low"
 
     /// Stands in until T3 has reported its models.
-    private static let fallback = ChatModel(provider: "claudeAgent", providerName: "Claude", slug: quick[0],
+    private static let fallback = ChatModel(provider: "claudeAgent", driver: "claudeAgent", providerName: "Claude", slug: quick[0],
                                             name: "Claude Sonnet 5.5", legacy: false, effortOption: "effort",
                                             efforts: [.init(id: defaultEffort, label: "Low", isDefault: true)],
                                             limitedUntil: nil)
@@ -153,11 +157,35 @@ enum ModelCatalog {
         return saved["providerInstances"] as? NSDictionary ?? [:]
     }
 
-    /// Gives a chat's backend the same providers, and the keys saved for them.
+    /// Where Claude Code and Codex keep their sessions: the usual places, and any set up in T3's settings.
+    static func accounts() -> Set<Account> {
+        let environment = ProcessInfo.processInfo.environment
+        let user = environment["HOME"] ?? NSHomeDirectory()
+        func home(_ path: String) -> URL { URL(filePath: path.hasPrefix("~") ? user + path.dropFirst() : path) }
+        let usual = ["claudeAgent": home(environment["CLAUDE_CONFIG_DIR"] ?? "~/.claude"),
+                     "codex": home(environment["CODEX_HOME"] ?? "~/.codex")]
+        var found = Set(usual.map { Account(driver: $0, home: $1) })
+        for (id, value) in providers() as? [String: [String: Any]] ?? [:] {
+            let driver = value["driver"] as? String ?? id
+            guard let usual = usual[driver], let config = value["config"] as? [String: Any] else { continue }
+            func text(_ key: String) -> String? { (config[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            found.insert(Account(driver: driver, home: text("homePath").map(home) ?? usual, program: text("binaryPath")))
+        }
+        return found
+    }
+
+    /// Gives a chat's backend the same providers, and the keys saved for them. Those that could keep copies
+    /// of a chat are turned off.
     static func copySettings(to backend: URL) throws {
         let userdata = backend.appending(path: "userdata")
         try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
-        if let providers = providers() { write(["providerInstances": providers], to: backend) }
+        if let providers = providers() as? [String: [String: Any]] {
+            let safe = providers.map { id, value in
+                let known = Account.tools[value["driver"] as? String ?? id] != nil
+                return (id, known ? value : value.merging(["enabled": false]) { $1 })
+            }
+            write(["providerInstances": Dictionary(uniqueKeysWithValues: safe)], to: backend)
+        }
         let secrets = home.appending(path: "userdata/secrets")
         if FileManager.default.fileExists(atPath: secrets.path) {
             try FileManager.default.createSymbolicLink(at: userdata.appending(path: "secrets"), withDestinationURL: secrets)
@@ -172,12 +200,26 @@ enum ModelCatalog {
     }
 
     /// Each T3 server checks its providers when it starts and writes down the models they offer.
-    static func update(from server: URL) {
+    static func update(from server: URL) { update(from: server) { _ in true } }
+
+    /// Some providers are only turned off in chats.
+    static func update(fromChat backend: URL) { update(from: backend) { Account.tools[$0.tool] != nil } }
+
+    private static func update(from server: URL, where wanted: (Provider) -> Bool) {
         try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-        for (file, provider) in reported(in: server.appending(path: "caches")) where !provider.models.isEmpty {
+        for (file, provider) in reported(in: server.appending(path: "caches")) where !provider.models.isEmpty && wanted(provider) {
             try? Data(contentsOf: file).write(to: caches.appending(path: file.lastPathComponent), options: .atomic)
         }
     }
+
+    private static func usable() -> [Provider] {
+        reported(in: caches).map(\.provider)
+            .filter { $0.enabled && $0.installed && $0.auth?.status != "unauthenticated" && !$0.models.isEmpty }
+            .sorted { $0.displayName < $1.displayName }
+    }
+
+    /// Providers that are set up but not offered, as Quick Chat can't delete what they save.
+    static func unsupported() -> [String] { usable().filter { Account.tools[$0.tool] == nil }.map(\.displayName) }
 
     private static func reported(in folder: URL) -> [(file: URL, provider: Provider)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -192,15 +234,12 @@ enum ModelCatalog {
                                            "claude-opus-4-5"]
 
     static func load() -> [ChatModel] {
-        let providers = reported(in: caches).map(\.provider)
-            .filter { $0.enabled && $0.installed && $0.auth?.status != "unauthenticated" }
-            .sorted { $0.displayName < $1.displayName }
-        let models = providers.flatMap { provider in
+        let models = usable().filter { Account.tools[$0.tool] != nil }.flatMap { provider in
             let limit = limitReset(provider.usageLimits)
             return provider.models.map { model in
                 let options = model.capabilities?.optionDescriptors ?? []
                 let effort = options.first { ["effort", "reasoningEffort"].contains($0.id) }
-                return ChatModel(provider: provider.instanceId, providerName: provider.displayName,
+                return ChatModel(provider: provider.instanceId, driver: provider.tool, providerName: provider.displayName,
                                  slug: model.slug, name: displayName(model.name), legacy: model.isLegacy == true,
                                  effortOption: effort?.id, efforts: effort?.options ?? [],
                                  speed: withoutFast.contains(model.slug) ? nil : options.lazy.compactMap(\.speed).first,
