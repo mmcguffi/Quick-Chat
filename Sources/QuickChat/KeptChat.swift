@@ -20,8 +20,29 @@ struct KeptChat: Codable, Identifiable {
     var lastUsed: Date?
     var fast: Bool?
 
-    /// Kept chats are deleted this many days after they were last open.
-    func expires(after days: Int) -> Date { (lastUsed ?? .now).addingTimeInterval(Double(days) * 86_400) }
+    /// Kept chats are deleted this many hours after they were last open.
+    func expires(after hours: Int) -> Date { (lastUsed ?? .now).addingTimeInterval(Double(hours) * 3_600) }
+
+    /// The choices for how long chats are kept, in hours: from an hour to a week.
+    static let keepHours = [1, 2, 4, 8, 12, 24, 48, 72, 120, 168]
+    static let defaultKeepHours = 24
+
+    /// "1 hour", "8 hours", "1 day", "3 days".
+    static func duration(hours: Int) -> String {
+        let (count, unit) = hours % 24 == 0 ? (hours / 24, "day") : (hours, "hour")
+        return "\(count) \(unit)\(count == 1 ? "" : "s")"
+    }
+
+    /// The setting saved by earlier versions, in days, as the nearest choice no longer than it.
+    static func savedKeepHours() -> Int {
+        let defaults = UserDefaults.standard
+        if let hours = defaults.object(forKey: "keepHours") as? Int { return hours }
+        guard let days = defaults.object(forKey: "keepDays") as? Int else { return defaultKeepHours }
+        defaults.removeObject(forKey: "keepDays")
+        let hours = keepHours.last { $0 <= max(days, 1) * 24 } ?? defaultKeepHours
+        defaults.set(hours, forKey: "keepHours")
+        return hours
+    }
 
     var title: String {
         Self.title(for: lines.first?.text ?? "")

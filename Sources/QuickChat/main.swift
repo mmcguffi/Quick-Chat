@@ -438,8 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addChoices("Keep Recent Chats", #selector(setKeepCount(_:)), chosen: chat.keepCount, to: menu,
                    [(0, "None"), (1, "Last Chat")]
                        + [2, 3, 5, 10, KeptChat.limit].map { ($0, "Last \($0) Chats") })
-        addChoices("Keep Each Chat For", #selector(setKeepDays(_:)), chosen: chat.keepDays, to: menu,
-                   [(1, "1 Day")] + [3, 7, 14, 30, 90].map { ($0, "\($0) Days") })
+        addChoices("Keep Each Chat For", #selector(setKeepHours(_:)), chosen: chat.keepHours, to: menu,
+                   KeptChat.keepHours.map { ($0, KeptChat.duration(hours: $0).capitalized) })
         menu.items.last?.isEnabled = chat.keepCount > 0
         if let app = chat.destination {
             addChoices("⌘T Sends Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
@@ -543,7 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func setKeepCount(_ sender: NSMenuItem) { chat.keepCount = sender.tag }
 
-    @objc private func setKeepDays(_ sender: NSMenuItem) { chat.keepDays = sender.tag }
+    @objc private func setKeepHours(_ sender: NSMenuItem) { chat.keepHours = sender.tag }
 
     @objc private func setIdleTimeout(_ sender: NSMenuItem) {
         chat.idleMinutes = sender.tag
