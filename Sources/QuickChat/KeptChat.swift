@@ -67,7 +67,7 @@ struct KeptChat: Codable, Identifiable {
     }
 
     /// A new T3 thread knows nothing of a reopened chat, so its first message carries the transcript.
-    static func prompt(_ message: String?, after earlier: [(text: String, fromUser: Bool)]) -> String {
+    static func prompt(_ message: String?, after earlier: [Destination.Line]) -> String {
         guard !earlier.isEmpty else { return message ?? "" }
         let transcript = earlier.map { ($0.fromUser ? "User: " : "Assistant: ") + $0.text }.joined(separator: "\n\n")
         let next = message.map { "Continue naturally, without mentioning the transcript. My next message:\n\n" + $0 }

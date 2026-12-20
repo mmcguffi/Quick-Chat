@@ -14,7 +14,7 @@ final class ChatPanel: NSPanel {
     var navigate: ((_ key: Int, _ shift: Bool, _ isRepeat: Bool) -> Bool)?
     var showSettings: (() -> Void)?
     var newChat: (() -> Void)?
-    var moveToT3: (() -> Void)?
+    var moveChat: (() -> Void)?
     var deleteChat: ((_ isRepeat: Bool) -> Bool)?
 
     override var canBecomeKey: Bool { true }
@@ -55,7 +55,7 @@ final class ChatPanel: NSPanel {
                 return
             }
             if key == "t" && modifiers == .command {
-                if !event.isARepeat { moveToT3?() }
+                if !event.isARepeat { moveChat?() }
                 return
             }
             if event.keyCode == kVK_Delete && modifiers == .command,
@@ -258,11 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.hidePanel = { [weak self] in self?.hide() }
             window.showSettings = { [weak self] in self?.showSettingsMenu() }
             window.newChat = { [weak self] in self?.chat.reset() }
-            window.moveToT3 = { [weak self] in self?.chat.moveToT3() }
-            chat.onMoved = { [weak self] link in
-                self?.hide()
-                T3Code.show(link)
-            }
+            window.moveChat = { [weak self] in self?.chat.moveBrowsed() }
+            chat.onMoved = { [weak self] in self?.hide() }
             window.deleteChat = { [weak self] isRepeat in
                 guard let chat = self?.chat, chat.browsing else { return false }
                 // Holding the keys must not run through the whole list.
@@ -365,12 +362,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add("Open Quick Chat", #selector(openPanel), to: menu, key: " ", [.command, .shift])
         add("New Chat", #selector(startNewChat), to: menu, key: "n").isEnabled = !chat.busy
-        if chat.busy, !chat.moving { add("Stop Reply", #selector(stopReply), to: menu, key: ".").isEnabled = !chat.stopping }
+        if chat.busy, chat.moving == nil { add("Stop Reply", #selector(stopReply), to: menu, key: ".").isEnabled = !chat.stopping }
         add("Choose Model…", #selector(chooseModel), to: menu, key: "k")
         add("Models and Accounts…", #selector(manageModels), to: menu)
-        if chat.browsing, chat.canMove {
-            add("Move to T3 Code", #selector(moveToT3), to: menu, key: "t").isEnabled = !chat.busy
-                && chat.browsed != nil && !chat.browsesNewChat
+        chat.findApps()
+        if chat.browsing {
+            for app in chat.apps {
+                let usual = app == chat.destination
+                let item = add(app.action, #selector(moveChat(_:)), to: menu, key: usual ? "t" : "")
+                item.representedObject = app
+                item.isEnabled = !chat.busy && chat.browsed != nil && !chat.browsesNewChat
+            }
         }
         if !chat.recent.isEmpty {
             let recent = addSubmenu("Recent Chats", to: menu)
@@ -393,6 +395,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addChoices("Keep Each Chat For", #selector(setKeepDays(_:)), chosen: chat.keepDays, to: menu,
                    [(1, "1 Day")] + [3, 7, 14, 30, 90].map { ($0, "\($0) Days") })
         menu.items.last?.isEnabled = chat.keepCount > 0
+        if let app = chat.destination {
+            addChoices("⌘T Sends Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
+                       chat.apps.map { (Destination.allCases.firstIndex(of: $0)!, $0.name) })
+        }
         menu.addItem(.separator())
         add("Quit Quick Chat", #selector(NSApplication.terminate(_:)), to: menu).target = NSApp
     }
@@ -450,7 +456,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func moveToT3() { chat.moveToT3() }
+    @objc private func moveChat(_ sender: NSMenuItem) { chat.moveBrowsed(to: sender.representedObject as? Destination) }
+
+    @objc private func setUsualApp(_ sender: NSMenuItem) { chat.usualApp = Destination.allCases[sender.tag] }
 
     @objc private func stopReply() { chat.stop() }
 

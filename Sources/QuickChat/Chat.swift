@@ -48,9 +48,9 @@ final class Chat: ObservableObject {
     /// The user stopped the reply and T3 is ending it.
     @Published private(set) var stopping = false
     @Published private(set) var error: String?
-    /// Busy turning a chat into a T3 Code thread.
-    @Published private(set) var moving = false
-    var onMoved: ((URL?) -> Void)?
+    /// The app that is being given a chat.
+    @Published private(set) var moving: Destination?
+    var onMoved: (() -> Void)?
     private var problems: AnyCancellable?
     @Published var model: String {
         didSet { UserDefaults.standard.set(model, forKey: "t3Model") }
@@ -82,6 +82,10 @@ final class Chat: ObservableObject {
             UserDefaults.standard.set(keepDays, forKey: "keepDays")
             trim()
         }
+    }
+    /// The app ⌘T moves a chat to. Any other is used only while this one is missing.
+    @Published var usualApp = UserDefaults.standard.string(forKey: "moveTo").flatMap(Destination.init) ?? .t3 {
+        didSet { UserDefaults.standard.set(usualApp.rawValue, forKey: "moveTo") }
     }
     /// Newest first. Includes the open chat, so it survives a crash or quitting.
     @Published private var kept: [KeptChat] = []
@@ -118,8 +122,9 @@ final class Chat: ObservableObject {
     private var session: T3Session?
     /// The providers changed after the session started.
     private var outdated = false
-    /// Whether chats can move to the T3 Code app. Checked each time the sidebar opens.
-    private(set) var canMove = false
+    /// The apps chats can move to. Checked each time the sidebar or menu opens.
+    @Published private(set) var apps: [Destination] = []
+    var destination: Destination? { apps.contains(usualApp) ? usualApp : apps.first }
     var manageModels: (() -> Void)?
     /// The reply's text so far, and the task that brings it on screen.
     private var arrived = ""
@@ -381,8 +386,13 @@ final class Chat: ObservableObject {
     func openSidebar() {
         closePicker()
         select(browsable.first)
-        canMove = T3Code.isInstalled
+        findApps()
         browsing = true
+    }
+
+    func findApps() {
+        let found = Destination.installed
+        if found != apps { apps = found }
     }
 
     func closeSidebar() {
@@ -489,57 +499,64 @@ final class Chat: ObservableObject {
         return describe(lastUsed) + " → " + describe(next)
     }
 
-    // MARK: T3 Code
+    // MARK: Moving to another app
 
-    /// Moves the chat shown beside the sidebar into T3 Code.
-    func moveToT3() {
-        guard browsing, canMove, !browsesNewChat else { return }
-        guard browsed != nil, browsed != current else { return move(saying: draft) }
+    /// Moves the chat shown beside the sidebar, to the usual app if none is given.
+    func moveBrowsed(to app: Destination? = nil) {
+        guard browsing, let app = app ?? destination, !browsesNewChat else { return }
+        guard browsed != nil, browsed != current else { return move(to: app, saying: draft) }
         guard !busy, let chat = recent.first(where: { $0.id == browsed }) else { return }
-        move(chat.lines.map { ($0.text, $0.fromUser) }, titled: chat.title, saying: nil) { [weak self] in
-            self?.delete(chat.id)
+        move(chat.lines.map { .init(text: $0.text, fromUser: $0.fromUser) }, to: app, titled: chat.title, saying: nil) { [weak self] in
+            if app.confirms { self?.delete(chat.id) } else { self?.closeSidebar() }
         }
     }
 
-    private func move(saying next: String) {
+    private static func lines(in messages: some Sequence<Message>) -> [Destination.Line] {
+        messages.map { .init(text: $0.text, fromUser: $0.fromUser) }
+    }
+
+    private func move(to app: Destination, saying next: String) {
         guard !busy else { return }
-        let next = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only T3 Code can be sent a message. For the others it stays in the message box.
+        let unsent = app == .t3 ? "" : next
+        let next = app == .t3 ? next.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         guard !messages.isEmpty || !next.isEmpty else {
-            error = "There’s no chat to move to T3 Code yet."
+            error = "There’s no chat to \(app.confirms ? "move to" : "continue in") \(app.name) yet."
             return
         }
-        move(messages.map { ($0.text, $0.fromUser) }, titled: KeptChat.title(for: messages.first?.text ?? next),
+        move(Self.lines(in: messages), to: app, titled: KeptChat.title(for: messages.first?.text ?? next),
              saying: next.isEmpty ? nil : next) { [weak self] in
             guard let self else { return }
-            // It lives in T3 Code now, so it shouldn't also turn up in recent chats.
-            kept.removeAll { $0.id == self.current }
+            // It lives in the other app now, so it shouldn't also turn up in recent chats.
+            if app.confirms { kept.removeAll { $0.id == self.current } }
             reset()
+            draft = unsent
         }
     }
 
-    private func move(_ earlier: [(text: String, fromUser: Bool)], titled title: String, saying next: String?,
+    private func move(_ earlier: [Destination.Line], to app: Destination, titled title: String, saying next: String?,
                       then finish: @escaping () -> Void) {
         let choice = choice
         error = nil
         busy = true
-        moving = true
+        moving = app
         Task {
-            let result: Result<URL?, Error>
+            let result: Result<() -> Void, Error>
             do {
-                result = .success(try await T3Code.start(title: title, message: KeptChat.prompt(next, after: earlier),
-                                                         choice: choice))
+                result = .success(try await app.take(earlier, title: title, saying: next, choice: choice))
             } catch {
                 result = .failure(error)
             }
             busy = false
-            moving = false
+            moving = nil
             switch result {
-            case .success(let link):
+            case .success(let show):
                 finish()
-                onMoved?(link)
+                onMoved?()
+                show()
             case .failure(let failure):
                 closeSidebar()
-                error = "Couldn’t move this chat to T3 Code. " + failure.localizedDescription
+                error = "Couldn’t \(app.confirms ? "move this chat to" : "continue this chat in") \(app.name). " + failure.localizedDescription
                 resetIfExpired()
             }
         }
@@ -587,7 +604,7 @@ final class Chat: ObservableObject {
 
     /// Ends the current reply and keeps what has arrived of it.
     func stop() {
-        guard busy, !moving, !stopping, let session else { return }
+        guard busy, moving == nil, !stopping, let session else { return }
         stopping = true
         stoppedAt = .now
         session.stop()
@@ -603,7 +620,14 @@ final class Chat: ObservableObject {
     func send() {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !prompt.isEmpty else { return }
-        if T3Code.isInstalled, let next = T3Code.request(in: prompt) { return move(saying: next) }
+        if let request = Destination.request(in: prompt) {
+            findApps()
+            if let app = request.app ?? destination, apps.contains(app) {
+                // The request itself isn't part of the chat.
+                if app != .t3, !messages.isEmpty { draft = "" }
+                return move(to: app, saying: request.next)
+            }
+        }
         let choice = choice
         let previous = lastUsed
         let started = Date()
@@ -628,7 +652,7 @@ final class Chat: ObservableObject {
             do {
                 let active = try session ?? T3Session()
                 session = active
-                let earlier = active.hasMessages ? [] : messages.dropLast().map { ($0.text, $0.fromUser) }
+                let earlier = active.hasMessages ? [] : Self.lines(in: messages.dropLast())
                 var reply: Message.ID?
                 @MainActor func update(_ text: String) {
                     guard !text.isEmpty || reply != nil else { return }

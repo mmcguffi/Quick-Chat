@@ -18,7 +18,15 @@ Settings are in the Quick Chat icon in the menu bar. You can also right-click th
 
 **Keep Recent Chats** sets how many earlier chats you can reopen, up to 20. The default is **None**. Press **⇧Tab** to browse them in a sidebar: the arrow keys or **Tab** move through **New Chat**, the open chat and the recent ones, with a preview of each. **Return** opens one and **⌘⌫** deletes it permanently. **⇧Tab** or the button at the top of the sidebar closes it, and **Esc** hides Quick Chat. They are also under **Recent Chats** in the menu. You can continue them with any model. **Keep Each Chat For** sets how many days after you last had it open a chat is deleted, from 1 to 90. The default is 7. Older ones also go as new ones replace them. Choosing fewer chats or days deletes the extras right away. Only the text of these chats is stored, in `~/Library/Application Support/Quick Chat`. The first message after reopening a chat sends its earlier messages to the chosen model as context.
 
-If the T3 Code app is installed, you can keep a chat for good by moving it there. Open the sidebar with **⇧Tab** and press **⌘T** to move the chat that is showing. To move the open chat, you can also just say it: “move this to T3 Code”, “make this permanent”, or `/t3` followed by your next message. The chat becomes a T3 Code thread under **No project**, which opens with the conversation so far and uses the model shown in Quick Chat. It then leaves Quick Chat. Only the text of the conversation moves, and starting the thread uses one model reply.
+### Keep a chat in another app
+
+To keep a chat for good, send it to T3 Code, ChatGPT, Claude or Cursor, if you have the app. Open the sidebar with **⇧Tab** and press **⌘T** to send the chat that is showing. **⌘T Sends Chats To** in the menu sets which app that is, and T3 Code is the default. Right-click while the sidebar is open to pick another app just once. For the open chat, you can also say it: “move this to T3 Code”, “continue this in Claude”, or `/t3`, `/chatgpt`, `/claude` or `/cursor`. Only the text moves.
+
+- **T3 Code:** The chat becomes a thread under **No project** that starts with the conversation so far and uses the model shown in Quick Chat. You can add your next message after `/t3`. Starting the thread uses one model reply, and the chat then leaves Quick Chat.
+- **ChatGPT and Claude:** The chat opens with its separate messages and can be continued there. It appears with the Codex chats in ChatGPT and the Claude Code sessions in Claude, not with the chats from their websites.
+- **Cursor:** The chat opens as a Markdown file, with a short message ready to send that asks Cursor to read it. Cursor’s links are too limited to hold a chat.
+
+ChatGPT, Claude and Cursor don’t confirm that a chat arrived, so it also stays in your recent chats, if you keep them. Files for these apps are stored with the app’s own sessions or in `~/Library/Application Support/Quick Chat/Moved Chats`. Quick Chat doesn’t delete them.
 
 Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace.
 

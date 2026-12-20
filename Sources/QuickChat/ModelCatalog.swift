@@ -157,19 +157,26 @@ enum ModelCatalog {
         return saved["providerInstances"] as? NSDictionary ?? [:]
     }
 
+    private static func expand(_ path: String) -> URL {
+        let user = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        return URL(filePath: path.hasPrefix("~") ? user + path.dropFirst() : path)
+    }
+
+    /// Where Claude Code or Codex keeps its sessions unless told otherwise.
+    static func usualHome(of driver: String) -> URL {
+        let environment = ProcessInfo.processInfo.environment
+        return driver == "codex" ? expand(environment["CODEX_HOME"] ?? "~/.codex")
+            : expand(environment["CLAUDE_CONFIG_DIR"] ?? "~/.claude")
+    }
+
     /// Where Claude Code and Codex keep their sessions: the usual places, and any set up in T3's settings.
     static func accounts() -> Set<Account> {
-        let environment = ProcessInfo.processInfo.environment
-        let user = environment["HOME"] ?? NSHomeDirectory()
-        func home(_ path: String) -> URL { URL(filePath: path.hasPrefix("~") ? user + path.dropFirst() : path) }
-        let usual = ["claudeAgent": home(environment["CLAUDE_CONFIG_DIR"] ?? "~/.claude"),
-                     "codex": home(environment["CODEX_HOME"] ?? "~/.codex")]
-        var found = Set(usual.map { Account(driver: $0, home: $1) })
+        var found = Set(Account.tools.keys.map { Account(driver: $0, home: usualHome(of: $0)) })
         for (id, value) in providers() as? [String: [String: Any]] ?? [:] {
             let driver = value["driver"] as? String ?? id
-            guard let usual = usual[driver], let config = value["config"] as? [String: Any] else { continue }
+            guard Account.tools[driver] != nil, let config = value["config"] as? [String: Any] else { continue }
             func text(_ key: String) -> String? { (config[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            found.insert(Account(driver: driver, home: text("homePath").map(home) ?? usual, program: text("binaryPath")))
+            found.insert(Account(driver: driver, home: text("homePath").map(expand) ?? usualHome(of: driver), program: text("binaryPath")))
         }
         return found
     }

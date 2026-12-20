@@ -10,32 +10,14 @@ enum T3Code {
         ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".t3").path)
     /// T3 Code files threads started here under "No project" and gives each its own folder.
     private static let scratch = home.appending(path: "scratch")
-    private static var app: URL? {
+    static var app: URL? {
         URL(string: "t3code://threads").flatMap(NSWorkspace.shared.urlForApplication(toOpen:))
     }
-    /// Quick Chat can run on T3's command-line tool alone, with no T3 Code app to move chats to.
-    static var isInstalled: Bool { app != nil }
 
     /// An app that is already open only needs time, and opening it again would bring it forward.
     private static var isRunning: Bool {
         guard let id = app.flatMap({ Bundle(url: $0)?.bundleIdentifier }) else { return false }
         return !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-    }
-
-    /// The text after "/t3", or empty for a message that only asks to move the chat. Nil for any other message.
-    static func request(in message: String) -> String? {
-        if let match = message.wholeMatch(of: #/(?is)/t3(?:\s+(.*))?/#) { return String(match.1 ?? "") }
-        let chat = #"(?:this|it)(?: (?:chat|thread|conversation))?"#
-        let phrases = [
-            "(?:move|send|turn|convert|transform|transfer|continue|open|make|put|save|promote) \(chat)(?: over)?"
-                + " (?:in|into|to|a)(?: a)?(?: permanent| real)? t3(?: ?code)?(?: (?:thread|chat))?",
-            "make \(chat)(?: a)? permanent(?: (?:chat|thread))?",
-        ]
-        let asks = phrases.contains { phrase in
-            message.range(of: "^(?:please |can you |could you )*\(phrase)(?: please)?[.!?]*$",
-                          options: [.regularExpression, .caseInsensitive]) != nil
-        }
-        return asks ? "" : nil
     }
 
     /// Starts the thread and returns a link that opens it.

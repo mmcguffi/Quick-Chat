@@ -151,9 +151,9 @@ struct ChatView: View {
                 hairline
                 // New Chat has no use for these. They stay in place, so nothing moves when it is selected.
                 VStack(spacing: 0) {
-                    if chat.canMove {
-                        sidebarAction("Move to T3 Code", keys: "⌘T") { chat.moveToT3() }
-                            .help("Keep this chat as a T3 Code thread (⌘T)")
+                    if let app = chat.destination {
+                        sidebarAction(app.action, keys: "⌘T") { chat.moveBrowsed() }
+                            .help("\(app.action) to keep this chat (⌘T). Right-click for other apps.")
                             .disabled(chat.busy)
                     }
                     sidebarAction("Delete Chat", keys: "⌘⌫") { chat.deleteBrowsed() }
@@ -187,6 +187,7 @@ struct ChatView: View {
         .accessibilityLabel(title)
     }
 
+    private var movingHint: String { chat.moving?.progress ?? "" }
     private var keepingHint: String {
         if chat.keepCount == 0 { return "Press ⌘, to turn on Keep Recent Chats." }
         if chat.browsable.isEmpty { return "Your chats appear here." }
@@ -235,7 +236,7 @@ struct ChatView: View {
                     if chat.busy && !aside {
                         HStack(spacing: 8) {
                             ProviderIcon(provider: chat.answering.provider, name: chat.answering.providerName)
-                            ShimmerText(text: chat.moving ? "Moving to T3 Code" : chat.stopping ? "Stopping" : messages.last?.fromUser == false ? "Writing" : "Thinking")
+                            ShimmerText(text: chat.moving != nil ? movingHint : chat.stopping ? "Stopping" : messages.last?.fromUser == false ? "Writing" : "Thinking")
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -315,7 +316,7 @@ struct ChatView: View {
                     if chat.picking, !searching { chat.closePicker() }
                 }
             }, onSend: { chat.send() })
-                .placeholder(aside ? (chat.moving ? "Moving to T3 Code…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
+                .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
                                  : chat.browsesOpenChat ? "Press Return to keep chatting…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
                              shown: chat.draft.isEmpty)
@@ -347,7 +348,7 @@ struct ChatView: View {
                 .help("Choose model and thinking level (⌘K)")
 
                 Spacer(minLength: 0)
-                if chat.busy && !chat.moving {
+                if chat.busy && chat.moving == nil {
                     Button { chat.stop() } label: {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(.white)
