@@ -77,7 +77,7 @@ struct Composer: NSViewRepresentable {
             (view as? ComposerView)?.skipHidden(from: old, to: new) ?? new
         }
 
-        /// Code isn't prose, so it is neither marked nor corrected.
+        /// Code isn't prose, so it isn't marked.
         func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types: NSTextCheckingTypes,
                       options: [NSSpellChecker.OptionKey: Any], results: [NSTextCheckingResult],
                       orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
@@ -130,10 +130,16 @@ final class ComposerView: NSTextView {
         // Curly quotes and long dashes would break pasted or typed code.
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
+        // Like a browser text box: misspelled words are underlined, and nothing is changed while you type.
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticTextCompletionEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.isGrammarCheckingEnabled = false
+        view.inlinePredictionType = .no
         view.isContinuousSpellCheckingEnabled = true
-        view.isGrammarCheckingEnabled = true
-        view.isAutomaticSpellingCorrectionEnabled = NSSpellChecker.isAutomaticSpellingCorrectionEnabled
-        view.isAutomaticTextReplacementEnabled = NSSpellChecker.isAutomaticTextReplacementEnabled
+        view.enabledTextCheckingTypes = NSTextCheckingResult.CheckingType.spelling.rawValue
         view.setAccessibilityLabel("Message")
         view.restyle()
         return view

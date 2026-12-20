@@ -1,6 +1,6 @@
 # Quick Chat
 
-A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** or a click outside it to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Spelling and grammar are checked as you type, except in code. Drag to highlight any part of a message, across lists, code and tables, then press **⌘C** to copy it or click **Quote** to reply to just that part.
+A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** or a click outside it to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Misspelled words are underlined as you type, except in code, but nothing is corrected for you. Drag to highlight any part of a message, across lists, code and tables, then press **⌘C** to copy it or click **Quote** to reply to just that part.
 
 While a reply is being written, the send button turns into a red stop button. Click it or press **⌘.** to end the reply and keep what has arrived.
 
