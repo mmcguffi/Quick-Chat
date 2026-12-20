@@ -8,7 +8,7 @@ struct T3CLI {
         init(_ message: String) { errorDescription = message }
     }
 
-    private static let home = FileManager.default.homeDirectoryForCurrentUser
+    nonisolated private static let home = FileManager.default.homeDirectoryForCurrentUser
     /// T3 Code adds the first one. T3's own installer, which doesn't need the app, adds the second.
     private static var executable: URL? {
         [".t3/bin/t3", ".local/bin/t3"].map(home.appendingPathComponent)
@@ -38,17 +38,22 @@ struct T3CLI {
         }
     }
 
+    /// Adds the places where Claude Code and Codex are usually installed.
+    nonisolated static var environment: [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        let path = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = [home.appendingPathComponent(".local/bin").path,
+                               home.appendingPathComponent(".codex/bin").path,
+                               "/opt/homebrew/bin", "/usr/local/bin", path].joined(separator: ":")
+        return environment
+    }
+
     func process(_ arguments: [String]) -> Process {
         let process = Process()
         process.executableURL = Self.executable ?? Self.home.appendingPathComponent(".t3/bin/t3")
         process.arguments = arguments
         process.currentDirectoryURL = folder
-        var environment = ProcessInfo.processInfo.environment
-        let path = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-        environment["PATH"] = [Self.home.appendingPathComponent(".local/bin").path,
-                               Self.home.appendingPathComponent(".codex/bin").path,
-                               "/opt/homebrew/bin", "/usr/local/bin", path].joined(separator: ":")
-        process.environment = environment
+        process.environment = Self.environment
         process.standardInput = FileHandle.nullDevice
         return process
     }

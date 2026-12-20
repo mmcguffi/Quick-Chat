@@ -20,7 +20,7 @@ Settings are in the Quick Chat icon in the menu bar. You can also right-click th
 
 If the T3 Code app is installed, you can keep a chat for good by moving it there. Open the sidebar with **⇧Tab** and press **⌘T** to move the chat that is showing. To move the open chat, you can also just say it: “move this to T3 Code”, “make this permanent”, or `/t3` followed by your next message. The chat becomes a T3 Code thread under **No project**, which opens with the conversation so far and uses the model shown in Quick Chat. It then leaves Quick Chat. Only the text of the conversation moves, and starting the thread uses one model reply.
 
-Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace. Quick Chat clears its T3 workspace and history after a normal reset. The provider’s CLI and the model provider can retain their own logs and session data.
+Quick Chat uses T3’s command-line tool and your existing provider logins. It doesn’t need the T3 Code app. Each chat runs in its own local T3 backend and empty scratch workspace. When a chat ends, Quick Chat deletes that workspace and T3’s database, along with the session files and records that Claude Code and Codex saved for it on this Mac. After a crash, it does this the next time it starts. Other providers’ tools may keep their own session files. Backups made while a chat was open can still include it, and the model provider keeps what its own policy says.
 
 ## Install
 
