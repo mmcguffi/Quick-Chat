@@ -17,6 +17,7 @@ struct Composer: NSViewRepresentable {
     let handle: Handle
     let onFocus: () -> Void
     let onSend: () -> Void
+    let onTab: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
     static let lineHeight: CGFloat = 22
@@ -76,13 +77,23 @@ struct Composer: NSViewRepresentable {
             (view as? ComposerView)?.skipHidden(from: old, to: new) ?? new
         }
 
+        /// Code isn't prose, so it is neither marked nor corrected.
+        func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types: NSTextCheckingTypes,
+                      options: [NSSpellChecker.OptionKey: Any], results: [NSTextCheckingResult],
+                      orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
+            guard let code = (view as? ComposerView)?.code else { return results }
+            return results.filter { result in
+                result.resultType == .orthography || !code.contains { NSIntersectionRange($0, result.range).length > 0 }
+            }
+        }
+
         func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
             guard let view = view as? ComposerView else { return false }
             switch command {
             case #selector(NSResponder.insertNewline(_:)):
                 if view.isInCode { view.addLine() } else { view.onSend?() }
             case #selector(NSResponder.insertTab(_:)):
-                if view.isInCode { view.insertText("    ", replacementRange: view.selectedRange()) }
+                if view.isInCode { view.insertText("    ", replacementRange: view.selectedRange()) } else { parent.onTab() }
             case #selector(NSResponder.deleteBackward(_:)):
                 return view.deleteQuoteMarker()
             default: return false
@@ -119,6 +130,8 @@ final class ComposerView: NSTextView {
         // Curly quotes and long dashes would break pasted or typed code.
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
+        view.isContinuousSpellCheckingEnabled = true
+        view.isGrammarCheckingEnabled = true
         view.isAutomaticSpellingCorrectionEnabled = NSSpellChecker.isAutomaticSpellingCorrectionEnabled
         view.isAutomaticTextReplacementEnabled = NSSpellChecker.isAutomaticTextReplacementEnabled
         view.setAccessibilityLabel("Message")
@@ -165,6 +178,11 @@ final class ComposerView: NSTextView {
         case .code, .opening: true
         default: false
         }
+    }
+
+    /// Where the message has code, in blocks and within lines.
+    fileprivate var code: [NSRange] {
+        markup.codeBlocks.map(\.range) + markup.spans.filter { $0.kind == .code }.map(\.range)
     }
 
     /// Starts a new line that carries on a quote, list or indented code. On an empty one, it ends it instead.
@@ -269,6 +287,8 @@ final class ComposerView: NSTextView {
             }
         }
         textStorage.endEditing()
+        // Words can be marked before the rest of the line makes them code.
+        for range in code { layout.removeTemporaryAttribute(.spellingState, forCharacterRange: range) }
         layout.decorations = markup.quotes.map { Decoration(kind: .bar, range: $0) } + markup.codeBlocks.map {
             Decoration(kind: .box(label: $0.language == nil && !isOn($0.opening) ? "text" : nil, inset: 2.5), range: $0.range)
         }

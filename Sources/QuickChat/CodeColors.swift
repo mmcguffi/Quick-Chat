@@ -83,10 +83,26 @@ enum CodeColors {
 
     @MainActor private static var patterns: [Family: (NSRegularExpression, [NSColor])] = [:]
 
+    /// Signs of a family in code that doesn't name its language, the surest first. Anything unclear stays plain.
+    private static let signs: [(Family, NSRegularExpression)] = [
+        (.diff, #"(?m)^@@ .+ @@|^diff --git "#),
+        (.json, #"\A\s*(?:\{\s*"[^"\n]*"\s*:|\[\s*[\[{])"#),
+        (.markup, #"\A\s*<[!?A-Za-z][^>\n]*>"#),
+        (.shell, #"\A\s*(?:#!.*sh\b|\$ \w|(?:sudo|git|npm|npx|pnpm|yarn|brew|pip3?|cd|curl|docker|ssh|chmod|mkdir) [\w./~-])"#),
+        (.dashes, #"(?i)\A\s*(?:select\b[^;]+\bfrom|insert\s+into|update\s+\w+\s+set|create\s+table|delete\s+from)\b"#),
+        (.slashes, #"(?m)[;{][ \t]*$|^\s*//|^\s*(?:let|const|var)\s+\w[^\n]*=|\b(?:func|function|fn)\s+\w+\s*[(<]|\)\s*=>"#),
+        (.hashes, #"(?m)^\s*(?:def\s+\w+\s*\(|class\s+\w+(?:\([^)\n]*\))?:|from\s+[\w.]+\s+import\s|import\s+[\w.]+(?:\s+as\s+\w+)?[ \t]*$)|^\s*print\("#),
+    ].map { ($0, try! NSRegularExpression(pattern: $1)) }
+
+    private static func family(of code: String, language: String?) -> Family? {
+        if let language = language?.lowercased() { return families.first { $0.value.contains(language) }?.key }
+        let all = NSRange(location: 0, length: code.utf16.count)
+        return signs.first { $0.1.firstMatch(in: code, range: all) != nil }?.0
+    }
+
     /// Each part's place in the code and its color. Text and unknown languages have none.
     @MainActor static func parts(of code: String, language: String?) -> [(range: NSRange, color: NSColor)] {
-        guard let language = language?.lowercased(), code.utf16.count < 30_000,
-              let family = families.first(where: { $0.value.contains(language) })?.key else { return [] }
+        guard code.utf16.count < 30_000, let family = family(of: code, language: language) else { return [] }
         if patterns[family] == nil {
             let rules = rules(family)
             guard let pattern = try? NSRegularExpression(pattern: rules.map { "(" + $0.pattern + ")" }.joined(separator: "|"))

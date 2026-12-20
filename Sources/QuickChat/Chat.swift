@@ -15,7 +15,7 @@ final class Chat: ObservableObject {
         var content = RichText.empty
     }
 
-    enum PickerColumn { case models, efforts }
+    enum PickerColumn { case providers, models, efforts }
 
     struct Provider: Identifiable, Hashable {
         let id: String
@@ -28,6 +28,10 @@ final class Chat: ObservableObject {
     @Published private(set) var unsupported: [String] = []
     @Published private(set) var picking = false
     @Published private(set) var column = PickerColumn.models
+    /// The keyboard is on the model button instead of in the message box.
+    @Published var onModelButton = false
+    /// Puts the cursor in the message box.
+    var focusMessage: (() -> Void)?
     /// The provider being browsed. Nil shows favorites.
     @Published private(set) var provider: String?
     @Published var showsOlder = false
@@ -188,6 +192,7 @@ final class Chat: ObservableObject {
 
     func openPicker() {
         closeSidebar()
+        onModelButton = false
         if !outdated { session?.saveModels() }
         loadModels()
         query = ""
@@ -262,8 +267,9 @@ final class Chat: ObservableObject {
         column = model.efforts.isEmpty ? .models : .efforts
     }
 
-    /// Return picks the model first, then accepts the thinking level.
+    /// Return goes from the provider to its models, picks one, then accepts the thinking level.
     func confirm() {
+        if column == .providers { return column = .models }
         guard column == .models, let model = listed.first(where: { $0.id == highlighted }) else {
             if column == .efforts { closePicker() }
             return
@@ -279,6 +285,11 @@ final class Chat: ObservableObject {
 
     func move(_ step: Int) {
         switch column {
+        case .providers:
+            // Favorites come first and have no provider.
+            let place = next(step, from: provider ?? "", in: [""] + providers.map(\.id)) ?? ""
+            browse(place.isEmpty ? nil : place)
+            column = .providers
         case .models:
             highlighted = next(step, from: highlighted, in: listed.map(\.id)) ?? highlighted
         case .efforts:
@@ -292,14 +303,14 @@ final class Chat: ObservableObject {
         return ids[min(max(index + step, 0), ids.count - 1)]
     }
 
-    /// Moves between the model and thinking columns. Returns false when there is nowhere to go.
+    /// Moves between the provider, model and thinking columns. Returns false when there is nowhere to go.
     func switchColumn(to target: PickerColumn) -> Bool {
         guard column != target else { return false }
         if target == .efforts {
             guard let model = listed.first(where: { $0.id == highlighted }), !model.efforts.isEmpty else { return false }
             choose(model)
         } else {
-            column = .models
+            column = target
         }
         return true
     }
@@ -313,6 +324,7 @@ final class Chat: ObservableObject {
 
     func hide() {
         closePicker()
+        onModelButton = false
         closeSidebar()
         hiddenAt = Date()
         scheduleReset()

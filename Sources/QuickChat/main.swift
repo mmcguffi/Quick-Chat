@@ -16,9 +16,18 @@ final class ChatPanel: NSPanel {
     var newChat: (() -> Void)?
     var moveChat: (() -> Void)?
     var deleteChat: ((_ isRepeat: Bool) -> Bool)?
+    /// Runs before any other key reaches what has the keyboard.
+    var typing: (() -> Void)?
+    var focusMoved: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let moved = super.makeFirstResponder(responder)
+        if moved, firstResponder !== self { focusMoved?() }
+        return moved
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
@@ -64,6 +73,7 @@ final class ChatPanel: NSPanel {
                 newChat?()
                 return
             }
+            typing?()
         }
         super.sendEvent(event)
     }
@@ -235,8 +245,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return true
                 }
                 if key == kVK_Tab && shift {
-                    if !isRepeat { chat.openSidebar() }
+                    if !isRepeat {
+                        if chat.onModelButton { self?.leaveModelButton() }
+                        chat.openSidebar()
+                    }
                     return true
+                }
+                if !chat.picking, !shift {
+                    let back = key == kVK_Tab
+                    if chat.onModelButton, back || [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space, kVK_DownArrow, kVK_UpArrow].contains(key) {
+                        if !isRepeat { back ? self?.leaveModelButton() : chat.openPicker() }
+                        return true
+                    }
+                    // The message box has its own uses for Tab, such as indenting code.
+                    if back, !(self?.panel?.firstResponder is ComposerView) {
+                        if !isRepeat { chat.onModelButton = true }
+                        return true
+                    }
                 }
                 if shift, !chat.picking, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key),
                    let composer = self?.panel?.firstResponder as? ComposerView {
@@ -247,10 +272,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 switch key {
                 case kVK_DownArrow: chat.move(1)
                 case kVK_UpArrow: chat.move(-1)
-                case kVK_Tab: if !chat.switchColumn(to: .efforts) { _ = chat.switchColumn(to: .models) }
+                case kVK_Tab:
+                    if chat.column == .providers || !chat.switchColumn(to: .efforts) { _ = chat.switchColumn(to: .models) }
+                // Holding Return to open this must not also pick a model.
+                case kVK_Return, kVK_ANSI_KeypadEnter: return isRepeat
                 // Left and right still move the cursor while there is search text to edit.
-                case kVK_RightArrow: return chat.query.isEmpty && chat.switchColumn(to: .efforts)
-                case kVK_LeftArrow: return chat.switchColumn(to: .models)
+                case kVK_RightArrow:
+                    return chat.query.isEmpty && chat.switchColumn(to: chat.column == .providers ? .models : .efforts)
+                case kVK_LeftArrow:
+                    if chat.column == .efforts { return chat.switchColumn(to: .models) }
+                    return chat.query.isEmpty && chat.switchColumn(to: .providers)
                 default: return false
                 }
                 return true
@@ -265,6 +296,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // Holding the keys must not run through the whole list.
                 if !isRepeat { chat.deleteBrowsed() }
                 return true
+            }
+            window.typing = { [weak self] in
+                // Typing carries on with the message.
+                if self?.chat.onModelButton == true { self?.leaveModelButton() }
+            }
+            window.focusMoved = { [weak self, weak window] in
+                // AppKit can report this in the middle of a view update.
+                DispatchQueue.main.async {
+                    if let window, window.firstResponder !== window { self?.chat.onModelButton = false }
+                }
             }
             window.center()
             panel = window
@@ -301,6 +342,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.hide()
             }
         }
+    }
+
+    private func leaveModelButton() {
+        chat.onModelButton = false
+        chat.focusMessage?()
     }
 
     /// Keeps the top edge in place for the transcript or model list, and the right edge for the sidebar.

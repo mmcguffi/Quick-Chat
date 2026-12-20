@@ -47,12 +47,16 @@ struct ChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             // The click that brought the panel back may also have started highlighting text.
             DispatchQueue.main.async {
-                let text = NSApp.windows.first { $0 is ChatPanel }?.firstResponder as? NSTextView
+                let text = Self.panel?.firstResponder as? NSTextView
                 if text == nil || text?.isEditable == true { claimFocus() }
             }
         }
         // At launch the panel becomes key before this view can hear about it.
-        .onAppear(perform: claimFocus)
+        .onAppear {
+            chat.focusMessage = { composerHandle.focus() }
+            claimFocus()
+        }
+        .onChange(of: chat.onModelButton) { if chat.onModelButton { Self.panel?.makeFirstResponder(nil) } }
         .onChange(of: chat.picking) { claimFocus() }
         .onChange(of: chat.browsing) { claimFocus() }
         .onChange(of: searching) { if searching { selection = nil } }
@@ -90,13 +94,15 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private static var panel: NSWindow? { NSApp.windows.first { $0 is ChatPanel } }
+
     private func claimFocus() {
         selection = nil
         // Setting the same value again does nothing, so clear it and let the field settle first.
         searching = false
         DispatchQueue.main.async {
             if chat.picking { searching = true }
-            else if chat.browsing { NSApp.windows.first { $0 is ChatPanel }?.makeFirstResponder(nil) }
+            else if chat.browsing { Self.panel?.makeFirstResponder(nil) }
             else { composerHandle.focus() }
         }
     }
@@ -315,7 +321,7 @@ struct ChatView: View {
                     selection = nil
                     if chat.picking, !searching { chat.closePicker() }
                 }
-            }, onSend: { chat.send() })
+            }, onSend: { chat.send() }, onTab: { chat.onModelButton = true })
                 .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
                                  : chat.browsesOpenChat ? "Press Return to keep chatting…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
@@ -342,10 +348,10 @@ struct ChatView: View {
                             .rotationEffect(.degrees(chat.picking ? 180 : 0))
                     }
                 }
-                .buttonStyle(Pill(active: chat.picking))
+                .buttonStyle(Pill(active: chat.picking, focused: chat.onModelButton))
                 .accessibilityLabel("Model and thinking level")
                 .accessibilityValue([chat.selected.name, chat.selectedEffort?.label, chat.isFast ? "Fast" : nil].compactMap { $0 }.joined(separator: ", "))
-                .help("Choose model and thinking level (⌘K)")
+                .help("Choose model and thinking level (⌘K, or Tab then ↩)")
 
                 Spacer(minLength: 0)
                 if chat.busy && chat.moving == nil {
@@ -454,7 +460,7 @@ struct ChatView: View {
             icon()
                 .opacity(active ? 1 : 0.6)
                 .frame(width: 36, height: 36)
-                .background(Color.primary.opacity(active ? 0.13 : 0),
+                .background(Color.primary.opacity(active ? (chat.column == .providers ? 0.26 : 0.10) : 0),
                             in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .contentShape(Rectangle())
         }
@@ -824,13 +830,15 @@ private extension View {
 
 private struct Pill: ButtonStyle {
     let active: Bool
+    let focused: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 11)
             .frame(height: 26)
-            .background(Color.primary.opacity(configuration.isPressed || active ? 0.18 : 0.10), in: Capsule())
+            .background(Color.primary.opacity(configuration.isPressed || active || focused ? 0.18 : 0.10), in: Capsule())
+            .overlay { if focused { RoundedRectangle(cornerRadius: 13, style: .circular).strokeBorder(Color.white.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Capsule())
     }
 }
