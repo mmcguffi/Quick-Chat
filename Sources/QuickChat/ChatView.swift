@@ -785,7 +785,7 @@ private struct Graphite: View {
         ZStack {
             Glass()
             Color(white: 0.5).opacity(0.55).blendMode(.saturation)
-            Color(white: 0.07).opacity(0.22)
+            Color(white: 0.07).opacity(0.15)
         }
     }
 }
@@ -799,6 +799,8 @@ private struct Glass: NSViewRepresentable {
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
+        // Let a little of what's behind show through unblurred, so the glass reads as clear.
+        view.alphaValue = 0.86
         // Continuous corners start curving about 1.53 radii from each corner.
         let inset = ceil(Self.radius * 1.53)
         let size = NSSize(width: inset * 2 + 1, height: inset * 2 + 1)
