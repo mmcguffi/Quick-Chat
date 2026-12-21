@@ -27,6 +27,8 @@ enum EarlierName {
         let files = FileManager.default
         for name in ["chats.json", "Open Chats", "T3"] {
             let item = old.appending(path: name), place = new.appending(path: name)
+            // An empty folder there is nothing to keep. This leaves anything else alone.
+            rmdir(place.path)
             guard files.fileExists(atPath: item.path), !files.fileExists(atPath: place.path) else { continue }
             do {
                 try files.createDirectory(at: new, withIntermediateDirectories: true)
