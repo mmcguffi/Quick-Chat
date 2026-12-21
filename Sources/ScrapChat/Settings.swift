@@ -182,6 +182,17 @@ struct SettingsView: View {
                     chat.hidesOnClickOutside = $0 == 1
                 }
             }
+            RowDivider()
+            SettingRow("Show in Menu Bar",
+                       "The icon at the top of the screen. Without it, "
+                           + (shortcuts.label(.toggle).map { "press \($0) or " } ?? "")
+                           + "open scrap chat from Applications.",
+                       reset: chat.showsInMenuBar ? nil : { chat.showsInMenuBar = true }) {
+                Toggle("Show in Menu Bar", isOn: $chat.showsInMenuBar)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+            }
         }
         SettingsCard("Chatting") {
             SettingRow("Start New Chat", "How long scrap chat can stay hidden before it opens with a new chat.",

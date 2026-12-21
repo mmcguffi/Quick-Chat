@@ -116,6 +116,9 @@ final class Chat: ObservableObject {
     @Published var hidesOnClickOutside = UserDefaults.standard.bool(forKey: "hidesOnClickOutside") {
         didSet { UserDefaults.standard.set(hidesOnClickOutside, forKey: "hidesOnClickOutside") }
     }
+    @Published var showsInMenuBar = UserDefaults.standard.object(forKey: "showsInMenuBar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsInMenuBar, forKey: "showsInMenuBar") }
+    }
     /// How many earlier chats can be reopened, not counting the open one.
     @Published var keepCount = min(max(UserDefaults.standard.integer(forKey: "keepChats"), 0), KeptChat.limit) {
         didSet {

@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var panel: ChatPanel?
     private var layoutObserver: AnyCancellable?
+    private var iconObserver: AnyCancellable?
     private var outsideClicks: Any?
     /// Where the panel is heading while it animates.
     private var goal: NSRect?
@@ -124,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         icon.button?.toolTip = "scrap chat"
         icon.menu = menu
         statusItem = icon
+        // Hiding it keeps its place for when it comes back.
+        iconObserver = chat.$showsInMenuBar.sink { [weak self] in self?.statusItem?.isVisible = $0 }
 
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()

@@ -35,7 +35,7 @@ Or follow [INSTALL.md](INSTALL.md) yourself. You need macOS 14, Swift 6, T3’s 
 | **⌘⇧Return** | Queue a message during a reply (**Return** steers it) |
 | **⌘,** | Settings |
 
-You can change every shortcut above in Settings, along with the model, how long chats are kept, and what a click outside does.
+You can change every shortcut above in Settings, along with the model, how long chats are kept, what a click outside does, and whether the icon shows in the menu bar.
 
 <p align="center">
   <img src="docs/settings.png" width="49%" alt="The General page of Settings">
