@@ -96,8 +96,7 @@ final class T3Session {
         }
     }
 
-    /// Sends a message and follows the reply, passing on its text so far each time more arrives.
-    /// Sends a message and follows the reply. Each message steered into it starts a new part of the text.
+    /// Sends a message and follows the reply, passing on its text so far each time more arrives. Each message steered into it starts a new part of the text.
     func send(_ prompt: String, to choice: ModelChoice, continuing stopped: String? = nil,
               onText: @escaping ([String]) -> Void) async throws -> Reply {
         stopRequested = false
@@ -204,6 +203,8 @@ final class T3Session {
         var unresolved: Set<String> = []
         /// Runs T3 started for steered messages, to follow once the current one is done.
         var pending: [String] = []
+        /// Messages still being written that T3 hasn't sent whole.
+        var partial: Set<String> = []
         /// Where each steered message falls among the texts.
         var breaks: [Int] = []
         /// How the run ended, while a steered message could still start another.
@@ -251,21 +252,40 @@ final class T3Session {
             }
             guard payload["role"] as? String == "assistant", let run = turn?.run, payload["runId"] as? String == run,
                   let text = payload["text"] as? String else { return }
-            if let index = turn?.texts.firstIndex(where: { $0.id == id }) {
-                turn?.texts[index].text = text
-            } else {
-                turn?.texts.append((id, text))
-            }
-            if let turn { turn.onText(turn.parts) }
+            turn?.partial.remove(id)
+            write(text, in: id)
         case "turn-item.updated":
-            guard payload["type"] as? String == "error", let run = turn?.run, payload["runId"] as? String == run else { return }
-            turn?.error = (payload["failure"] as? [String: Any])?["message"] as? String
+            guard let run = turn?.run, payload["runId"] as? String == run else { return }
+            switch payload["type"] as? String {
+            case "error": turn?.error = (payload["failure"] as? [String: Any])?["message"] as? String
+            case "assistant_message":
+                // Codex's messages are only updated once they are whole. Until then, their text comes this way.
+                guard let id = payload["messageId"] as? String, let text = payload["text"] as? String else { return }
+                if payload["status"] as? String == "cancelled" {
+                    // Codex took back what it had written so far.
+                    if turn?.partial.remove(id) != nil { write("", in: id) }
+                } else if payload["streaming"] as? Bool == true {
+                    if turn?.texts.contains(where: { $0.id == id }) == false { turn?.partial.insert(id) }
+                    write(text, in: id)
+                }
+            default: break
+            }
         case "runtime-request.updated":
             guard payload["status"] as? String == "pending" else { return }
             question = turn?.run
             finish("waiting")
         default: break
         }
+    }
+
+    private func write(_ text: String, in message: String) {
+        if let index = turn?.texts.firstIndex(where: { $0.id == message }) {
+            guard turn?.texts[index].text != text else { return }
+            turn?.texts[index].text = text
+        } else {
+            turn?.texts.append((message, text))
+        }
+        if let turn { turn.onText(turn.parts) }
     }
 
     /// A steered message that T3 gave a run of its own, because the model couldn't take it mid-reply.
