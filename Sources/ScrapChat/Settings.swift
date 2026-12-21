@@ -161,6 +161,11 @@ struct SettingsView: View {
                 PageButton(page: page, selected: navigation.page == page) { navigation.page = page }
             }
             Spacer(minLength: 0)
+            Text(AppVersion.text)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.42))
+                .textSelection(.enabled)
+                .padding(.horizontal, 10)
         }
         .padding(.horizontal, 10)
         // Clear of the window's own buttons.
