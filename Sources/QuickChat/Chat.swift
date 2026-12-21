@@ -13,6 +13,16 @@ final class Chat: ObservableObject {
         /// The user ended this reply early.
         var stopped = false
         var content = RichText.empty
+        /// Sent while the reply above it was being written, and added to that reply.
+        var steered = false
+    }
+
+    /// What Return does while a reply is being written, as in T3 Code. ⌘⇧Return does the other.
+    enum FollowUp: String { case steer, queue }
+
+    struct Queued: Identifiable {
+        let id = UUID()
+        let text: String
     }
 
     enum PickerColumn { case providers, models, efforts }
@@ -49,6 +59,14 @@ final class Chat: ObservableObject {
     @Published var draftGrowth: CGFloat = 0
     @Published private(set) var messages: [Message] = []
     @Published private(set) var busy = false
+    @Published var followUp = FollowUp(rawValue: UserDefaults.standard.string(forKey: "followUp") ?? "") ?? .steer {
+        didSet { UserDefaults.standard.set(followUp.rawValue, forKey: "followUp") }
+    }
+    /// Messages waiting for the reply to finish. They wait for the user once a reply is stopped.
+    @Published private(set) var queued: [Queued] = []
+    /// The stopped reply, which Return can resume while the message box is empty.
+    @Published private(set) var resumable: String?
+    var canResume: Bool { !busy && resumable != nil && moving == nil }
     /// The user stopped the reply and T3 is ending it.
     @Published private(set) var stopping = false
     @Published private(set) var error: String?
@@ -130,8 +148,8 @@ final class Chat: ObservableObject {
     @Published private(set) var apps: [Destination] = []
     var destination: Destination? { apps.contains(usualApp) ? usualApp : apps.first }
     var manageModels: (() -> Void)?
-    /// The reply's text so far, and the task that brings it on screen.
-    private var arrived = ""
+    /// The replies' text so far, and the task that brings it on screen.
+    private var arrived: [Message.ID: String] = [:]
     private var writing: Task<Void, Never>?
     /// Ends the backend if T3 doesn't stop a reply in time.
     private var givingUp: Task<Void, Never>?
@@ -359,6 +377,7 @@ final class Chat: ObservableObject {
 
     private func startOver() {
         replaceSession()
+        queued = []
         current = UUID()
         messages = []
         lastUsed = nil
@@ -369,6 +388,7 @@ final class Chat: ObservableObject {
     func reopen(_ chat: KeptChat) {
         guard !busy else { return }
         replaceSession()
+        queued = []
         closePicker()
         markUsed()
         current = chat.id
@@ -488,6 +508,7 @@ final class Chat: ObservableObject {
         session?.close()
         session = nil
         outdated = false
+        resumable = nil
     }
 
     func shutDown() async {
@@ -590,18 +611,26 @@ final class Chat: ObservableObject {
 
     /// T3 delivers a reply in paragraphs. Each one runs out quickly instead of appearing at once.
     private func show(_ text: String, in id: Message.ID) {
-        arrived = text
+        arrived[id] = text
         guard writing == nil else { return }
         writing = Task {
-            while let index = messages.firstIndex(where: { $0.id == id }), messages[index].text != arrived {
-                let shown = messages[index].text
-                // T3 can also replace what it sent, which has nothing to run on from.
-                let next = arrived.hasPrefix(shown)
-                    ? String(arrived.prefix(shown.count + max(12, (arrived.count - shown.count) / 4))) : arrived
-                messages[index].text = next
-                messages[index].content = RichText(next, growing: messages[index].content)
+            while true {
+                let behind = messages.indices.filter { index in
+                    arrived[messages[index].id].map { $0 != messages[index].text } ?? false
+                }
+                guard !behind.isEmpty else { break }
+                for index in behind {
+                    let arrived = arrived[messages[index].id] ?? ""
+                    let shown = messages[index].text
+                    // T3 can also replace what it sent, which has nothing to run on from.
+                    let next = arrived.hasPrefix(shown)
+                        ? String(arrived.prefix(shown.count + max(12, (arrived.count - shown.count) / 4))) : arrived
+                    messages[index].text = next
+                    messages[index].content = RichText(next, growing: messages[index].content)
+                }
                 try? await Task.sleep(for: .milliseconds(33))
             }
+            arrived = arrived.filter { id, _ in messages.contains { $0.id == id } }
             writing = nil
         }
     }
@@ -629,9 +658,18 @@ final class Chat: ObservableObject {
         }
     }
 
-    func send() {
+    /// Sends the message. While a reply is being written, it steers that reply or waits its turn, as
+    /// T3 Code does; `other` does whichever of the two Return doesn't. With nothing typed after a
+    /// reply was stopped, it resumes that reply.
+    func send(other: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !busy, !prompt.isEmpty else { return }
+        if busy {
+            guard !prompt.isEmpty, moving == nil else { return }
+            draft = ""
+            return (followUp == .steer) != other ? steer(prompt) : queued.append(Queued(text: prompt))
+        }
+        if prompt.isEmpty, canResume, let resumable { return start("Continue where you left off.", resuming: resumable) }
+        guard !prompt.isEmpty else { return }
         if let request = Destination.request(in: prompt) {
             findApps()
             if let app = request.app ?? destination, apps.contains(app) {
@@ -640,17 +678,57 @@ final class Chat: ObservableObject {
                 return move(to: app, saying: request.next)
             }
         }
+        draft = ""
+        start(prompt)
+    }
+
+    /// Sends a waiting message now: into the reply being written, or on its own once that has ended.
+    func sendNow(_ id: Queued.ID) {
+        guard let index = queued.firstIndex(where: { $0.id == id }), moving == nil else { return }
+        let message = queued.remove(at: index)
+        busy ? steer(message.text) : start(message.text)
+    }
+
+    func removeQueued(_ id: Queued.ID) {
+        queued.removeAll { $0.id == id }
+    }
+
+    /// Adds the message to the reply being written. When that can't be done, it waits its turn instead.
+    private func steer(_ text: String) {
+        guard let session, session.canSteer, !stopping else { return queued.append(Queued(text: text)) }
+        let message = Message(text: text, fromUser: true, content: RichText(text, typed: true), steered: true)
+        messages.append(message)
+        steers.append(message.id)
+        save()
+        Task {
+            do {
+                try await session.steer(text, to: lastUsed ?? choice)
+            } catch {
+                messages.removeAll { $0.id == message.id }
+                steers.removeAll { $0 == message.id }
+                queued.insert(Queued(text: text), at: 0)
+            }
+        }
+    }
+
+    /// The prompt, then each message steered into the reply being written.
+    private var steers: [Message.ID] = []
+
+    /// Starts a reply. Resuming one continues the stopped reply instead of showing the prompt.
+    private func start(_ prompt: String, resuming stopped: String? = nil) {
         let choice = choice
         let previous = lastUsed
         let started = Date()
         error = nil
-        draft = ""
-        messages.append(Message(text: prompt, fromUser: true, change: change(to: choice),
-                                content: RichText(prompt, typed: true)))
+        resumable = nil
+        let asked = Message(text: prompt, fromUser: true, change: change(to: choice), content: RichText(prompt, typed: true))
+        if stopped == nil { messages.append(asked) }
+        steers = [asked.id]
         lastUsed = choice
         save()
         busy = true
         Task {
+            var stoppedNow = false
             defer {
                 busy = false
                 stopping = false
@@ -660,36 +738,47 @@ final class Chat: ObservableObject {
                 // Stopping can end the backend too.
                 warmUp()
                 resetIfExpired()
+                // The next waiting message follows a reply that finished by itself.
+                if !stoppedNow, error == nil, !queued.isEmpty { start(queued.removeFirst().text) }
             }
             do {
                 let active = try session ?? T3Session()
                 session = active
-                let earlier = active.hasMessages ? [] : Self.lines(in: messages.dropLast())
-                var reply: Message.ID?
-                @MainActor func update(_ text: String) {
-                    guard !text.isEmpty || reply != nil else { return }
-                    if reply == nil {
-                        let message = Message(text: "", fromUser: false)
-                        reply = message.id
-                        messages.append(message)
+                let earlier = active.hasMessages || stopped != nil ? [] : Self.lines(in: messages.dropLast())
+                // One reply for the text before the first steered message, then one after each.
+                var replies: [Message.ID?] = []
+                @MainActor func update(_ parts: [String]) {
+                    for (index, text) in parts.enumerated() where !text.isEmpty || replies.count > index && replies[index] != nil {
+                        while replies.count <= index { replies.append(nil) }
+                        if replies[index] == nil {
+                            let message = Message(text: "", fromUser: false)
+                            replies[index] = message.id
+                            // Right after the message it answers, which is the prompt or a steered one.
+                            let after = index < steers.count ? messages.firstIndex { $0.id == steers[index] } : nil
+                            let place = after.map { at in
+                                messages[(at + 1)...].firstIndex { $0.fromUser && $0.steered } ?? messages.endIndex
+                            } ?? messages.endIndex
+                            messages.insert(message, at: stopped == nil || index > 0 ? place : messages.endIndex)
+                        }
+                        if let reply = replies[index] { show(text, in: reply) }
                     }
-                    if let reply { show(text, in: reply) }
                 }
-                let result = try await active.send(KeptChat.prompt(prompt, after: earlier), to: choice) { text in
+                let result = try await active.send(KeptChat.prompt(prompt, after: earlier), to: choice, continuing: stopped) { parts in
                     // The text stays as it was when the user stopped it.
-                    if !self.stopping { update(text) }
+                    if !self.stopping { update(parts) }
                 }
                 // It finished before it could be stopped.
-                if stopping, result.status == "completed" { update(result.reply ?? "") }
+                if stopping, result.status == "completed" { update(result.parts) }
                 let seconds = Int(Date().timeIntervalSince(started).rounded())
                 await writing?.value
-                let stopped = stopping && result.status != "completed"
-                if let index = messages.firstIndex(where: { $0.id == reply }) {
+                stoppedNow = stopping && result.status != "completed"
+                if let index = messages.lastIndex(where: { replies.contains($0.id) }) {
                     messages[index].seconds = seconds
-                    messages[index].stopped = stopped
+                    messages[index].stopped = stoppedNow
                 }
-                if stopped {
-                    if reply == nil { error = "Stopped before the reply began." }
+                if stoppedNow {
+                    resumable = result.run
+                    if replies.allSatisfy({ $0 == nil }) { error = "Stopped before the reply began." }
                 } else if result.status == "waiting" {
                     error = "T3 is waiting for your answer. Send a follow-up below."
                 } else if result.status != "completed" {
@@ -697,11 +786,12 @@ final class Chat: ObservableObject {
                 }
             } catch {
                 if !stopping { self.error = error.localizedDescription }
-                draft = prompt + (draft.isEmpty ? "" : "\n\n" + draft)
+                if stopped == nil { draft = prompt + (draft.isEmpty ? "" : "\n\n" + draft) }
                 // Nothing was sent, so the next try can start over with a new backend.
                 if !stopping, session?.hasMessages != true { close() }
-                messages.removeLast()
+                messages.removeAll { $0.id == asked.id }
                 lastUsed = previous
+                stoppedNow = true
             }
         }
     }

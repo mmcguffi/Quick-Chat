@@ -2,7 +2,9 @@
 
 A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** or a click outside it to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Misspelled words are underlined as you type, except in code, but nothing is corrected for you. Drag to highlight any part of a message, across lists, code and tables, then press **⌘C** to copy it or click **Quote** to reply to just that part.
 
-While a reply is being written, the send button turns into a red stop button. Click it or press **⌘.** to end the reply and keep what has arrived.
+While a reply is being written, the send button turns into a red stop button. Click it or press **⌘.** to end the reply and keep what has arrived. With nothing typed, **Return** or the ▶ button then resumes it.
+
+You can keep typing while a reply is being written, as in T3 Code. **Return** steers the reply: your message is added to it and the model takes it into account. **⌘⇧Return** queues the message instead, to be sent once the reply is done. Queued messages wait above the message box, where **Send now** steers with one and **×** removes it. After a stopped reply they wait until you send them. **Return While Replying** in the settings menu swaps the two keys.
 
 The message box shows Markdown as you type or paste it, like T3 Code’s: quotes get a bar, code blocks get a box with colored code, and marks such as `**` hide until the cursor is next to them. The text you send stays exactly as you wrote it. Inside a code block, **Return** adds a line, and **⌘Return** sends from anywhere.
 

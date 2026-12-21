@@ -6,6 +6,10 @@ final class T3Session {
         let status: String
         let reply: String?
         let error: String?
+        /// The run that wrote it, which a stopped reply can be resumed from.
+        let run: String?
+        /// The text before the first steered message, then the text after each one.
+        let parts: [String]
     }
 
     private let folder: ChatFolder
@@ -93,8 +97,9 @@ final class T3Session {
     }
 
     /// Sends a message and follows the reply, passing on its text so far each time more arrives.
-    func send(_ prompt: String, to choice: ModelChoice,
-              onText: @escaping (String) -> Void) async throws -> Reply {
+    /// Sends a message and follows the reply. Each message steered into it starts a new part of the text.
+    func send(_ prompt: String, to choice: ModelChoice, continuing stopped: String? = nil,
+              onText: @escaping ([String]) -> Void) async throws -> Reply {
         stopRequested = false
         warmUp(choice)
         try await starting?.value
@@ -127,7 +132,7 @@ final class T3Session {
                     "type": "message.dispatch", "commandId": T3Server.id(), "threadId": thread, "messageId": message,
                     "createdBy": "user", "creationSource": "web", "text": prompt, "attachments": [],
                     "modelSelection": wanted, "dispatchMode": ["type": "start_immediately"],
-                ])
+                ].merging(stopped.map { ["manualContinuationOfRunId": $0] } ?? [:]) { $1 })
             }
         } catch {
             turn = nil
@@ -153,11 +158,37 @@ final class T3Session {
     }
 
     private func interrupt() {
-        guard stopRequested, let run = turn?.run, let connection else { return }
-        Task {
-            try? await connection.call("dispatchCommand", [
-                "type": "run.interrupt", "commandId": T3Server.id(), "threadId": thread, "runId": run,
+        guard stopRequested, let turn, let connection else { return }
+        for run in [turn.run].compactMap({ $0 }) + turn.pending {
+            Task {
+                try? await connection.call("dispatchCommand", [
+                    "type": "run.interrupt", "commandId": T3Server.id(), "threadId": thread, "runId": run,
+                ])
+            }
+        }
+    }
+
+    /// Whether a message can join the reply that is being written.
+    var canSteer: Bool { turn?.run != nil && turn?.result == nil && !stopRequested && connection?.isOpen == true }
+
+    /// Adds a message to the reply that is being written, the way T3 Code steers. A model that can't take
+    /// it mid-reply answers it right after, and the reply goes on until that answer is done too.
+    func steer(_ text: String, to choice: ModelChoice) async throws {
+        guard canSteer, let connection else { throw CancellationError() }
+        let message = T3Server.id()
+        turn?.steers.append(message)
+        turn?.unresolved.insert(message)
+        do {
+            try await connection.call("dispatchCommand", [
+                "type": "message.dispatch", "commandId": T3Server.id(), "threadId": thread, "messageId": message,
+                "createdBy": "user", "creationSource": "web", "text": text, "attachments": [],
+                "modelSelection": Self.selection(choice), "deliveryIntent": "steer",
+                "dispatchMode": ["type": "start_immediately"],
             ])
+        } catch {
+            turn?.steers.removeAll { $0 == message }
+            resolve(message, in: nil)
+            throw error
         }
     }
 
@@ -167,18 +198,37 @@ final class T3Session {
         let message: String
         var run: String?
         var texts: [(id: String, text: String)] = []
+        /// Messages steered into the reply, in the order they were sent.
+        var steers: [String] = []
+        /// Steered messages T3 hasn't placed yet.
+        var unresolved: Set<String> = []
+        /// Runs T3 started for steered messages, to follow once the current one is done.
+        var pending: [String] = []
+        /// Where each steered message falls among the texts.
+        var breaks: [Int] = []
+        /// How the run ended, while a steered message could still start another.
+        var ended: String?
+        /// Tells a wait for T3 apart from later ones.
+        var wait = UUID()
         var error: String?
         var result: Reply?
         var finished: CheckedContinuation<Reply, Never>?
-        let onText: (String) -> Void
+        let onText: ([String]) -> Void
 
-        init(message: String, run: String?, onText: @escaping (String) -> Void) {
+        init(message: String, run: String?, onText: @escaping ([String]) -> Void) {
             self.message = message
             self.run = run
             self.onText = onText
         }
 
-        var text: String { texts.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n") }
+        private static func join(_ texts: ArraySlice<(id: String, text: String)>) -> String {
+            texts.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        var text: String { Self.join(texts[...]) }
+        /// The text before the first steered message, then the text after each one.
+        var parts: [String] {
+            zip([0] + breaks, breaks + [texts.count]).map { Self.join(texts[$0..<max($0, $1)]) }
+        }
     }
 
     private func follow(_ event: String, _ payload: [String: Any]) {
@@ -186,21 +236,27 @@ final class T3Session {
         switch event {
         case "run.created", "run.updated":
             guard let run = payload["id"] as? String, let status = payload["status"] as? String else { return }
-            if payload["userMessageId"] as? String == turn?.message, turn?.run != run {
+            let message = payload["userMessageId"] as? String
+            if message == turn?.message, turn?.run != run {
                 turn?.run = run
                 interrupt()
             }
+            if let message, turn?.steers.contains(message) == true { follow(run, after: message) }
             guard run == turn?.run else { return }
-            if ["completed", "failed", "cancelled", "interrupted", "rolled_back"].contains(status) { finish(status) }
+            if ["completed", "failed", "cancelled", "interrupted", "rolled_back"].contains(status) { end(status) }
         case "message.updated":
+            guard let id = payload["id"] as? String else { return }
+            if payload["role"] as? String == "user", turn?.unresolved.contains(id) == true {
+                return resolve(id, in: payload["runId"] as? String)
+            }
             guard payload["role"] as? String == "assistant", let run = turn?.run, payload["runId"] as? String == run,
-                  let id = payload["id"] as? String, let text = payload["text"] as? String else { return }
+                  let text = payload["text"] as? String else { return }
             if let index = turn?.texts.firstIndex(where: { $0.id == id }) {
                 turn?.texts[index].text = text
             } else {
                 turn?.texts.append((id, text))
             }
-            if let turn { turn.onText(turn.text) }
+            if let turn { turn.onText(turn.parts) }
         case "turn-item.updated":
             guard payload["type"] as? String == "error", let run = turn?.run, payload["runId"] as? String == run else { return }
             turn?.error = (payload["failure"] as? [String: Any])?["message"] as? String
@@ -212,9 +268,56 @@ final class T3Session {
         }
     }
 
+    /// A steered message that T3 gave a run of its own, because the model couldn't take it mid-reply.
+    private func follow(_ run: String, after message: String) {
+        guard run != turn?.run, turn?.pending.contains(run) == false else { return }
+        turn?.pending.append(run)
+        interrupt()
+        if let ended = turn?.ended { end(ended) }
+    }
+
+    /// T3 has placed a steered message, in the current reply or in a run of its own.
+    private func resolve(_ message: String, in run: String?) {
+        guard turn?.unresolved.remove(message) != nil else { return }
+        if let run {
+            let place = turn?.texts.count ?? 0
+            turn?.breaks.append(place)
+            follow(run, after: message)
+        }
+        if let ended = turn?.ended, turn?.unresolved.isEmpty == true {
+            turn?.ended = nil
+            end(ended)
+        }
+    }
+
+    /// A finished run hands over to the next steered message's run, if there is one.
+    private func end(_ status: String) {
+        guard status == "completed", let turn else { return finish(status) }
+        if let next = turn.pending.first {
+            self.turn?.pending.removeFirst()
+            self.turn?.run = next
+            self.turn?.ended = nil
+            return
+        }
+        // A message steered in as the reply ended has no answer yet: T3 moves it to a run of its own.
+        let unanswered = turn.breaks.last == turn.texts.count
+        guard !turn.unresolved.isEmpty || unanswered else { return finish(status) }
+        guard turn.ended == nil else { return }
+        let wait = UUID()
+        self.turn?.ended = status
+        self.turn?.wait = wait
+        // Don't wait long for T3 to place a message.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard self.turn?.wait == wait, self.turn?.ended == status else { return }
+            self.turn?.unresolved.removeAll()
+            finish(status)
+        }
+    }
+
     private func finish(_ status: String, error: String? = nil) {
         guard let turn, turn.result == nil else { return }
-        let result = Reply(status: status, reply: turn.text, error: error ?? turn.error)
+        let result = Reply(status: status, reply: turn.text, error: error ?? turn.error, run: turn.run, parts: turn.parts)
         if let finished = turn.finished {
             self.turn = nil
             finished.resume(returning: result)

@@ -20,9 +20,10 @@ struct ChatView: View {
     /// The sidebar shows something other than the open chat.
     private var aside: Bool { previewing || chat.browsesNewChat }
     private var hasConversation: Bool { aside || !chat.messages.isEmpty || chat.error != nil }
-    private var canSend: Bool {
-        !chat.busy && !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var typed: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { chat.moving == nil && typed }
+    /// Return resumes the stopped reply while nothing is typed.
+    private var resumes: Bool { !typed && chat.canResume }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -84,6 +85,7 @@ struct ChatView: View {
                 }
                 hairline
             }
+            if !chat.queued.isEmpty && !aside { queuedList }
             composer
                 .opacity(chat.browsing ? 0.6 : 1)
                 .disabled(chat.browsing)
@@ -302,6 +304,12 @@ struct ChatView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
+                if message.steered {
+                    Label("Steer", systemImage: "arrow.turn.down.right")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .help("Sent while the reply above was being written, and added to it")
+                }
                 MessageText(content: message.content, hugs: true)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
@@ -312,6 +320,51 @@ struct ChatView: View {
         } else {
             Reply(message: message, latest: latest)
         }
+    }
+
+    // MARK: Queued messages
+
+    /// Messages waiting for the reply to finish, as in T3 Code.
+    private var queuedList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(chat.queued) { message in
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Text(message.text.replacingOccurrences(of: "\n", with: " "))
+                        .font(.system(size: 13))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button("Send now") { chat.sendNow(message.id) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .help(chat.busy ? "Add this to the reply being written" : "Send this now")
+                    Button { chat.removeQueued(message.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Remove")
+                    .help("Remove from the queue")
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Queued: \(message.text)")
+            }
+            if !chat.busy {
+                Text("Held because the reply didn’t finish. Send it now, or remove it.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
     }
 
     // MARK: Composer
@@ -327,6 +380,8 @@ struct ChatView: View {
             }, onSend: { chat.send() }, onTab: { chat.onModelButton = true })
                 .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
                                  : chat.browsesOpenChat ? "Press Return to keep chatting…"
+                                 : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply… ⌘⇧↩ queues instead" : "Queue a follow-up… ⌘⇧↩ steers instead")
+                                 : chat.canResume ? "Press Return to resume, or write something new…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
                              shown: chat.draft.isEmpty)
                 .font(.system(size: 16))
@@ -357,6 +412,20 @@ struct ChatView: View {
                 .help("Choose model and thinking level (⌘K, or Tab then ↩)")
 
                 Spacer(minLength: 0)
+                if chat.busy && chat.moving == nil && typed {
+                    Button { chat.send() } label: {
+                        Image(systemName: chat.followUp == .steer ? "arrow.turn.down.right" : "text.append")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.black)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.92), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(chat.followUp == .steer ? "Steer" : "Queue")
+                    .help(chat.followUp == .steer ? "Add this to the reply being written (↩). ⌘⇧↩ queues it instead."
+                                                  : "Send this once the reply is done (↩). ⌘⇧↩ steers the reply with it instead.")
+                }
                 if chat.busy && chat.moving == nil {
                     Button { chat.stop() } label: {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
@@ -376,17 +445,17 @@ struct ChatView: View {
                         // A second click on Stop lands here once the reply has ended.
                         if Date.now.timeIntervalSince(chat.stoppedAt) > 1 { chat.send() }
                     } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(canSend ? Color.black : .secondary)
+                        Image(systemName: resumes ? "play.fill" : "arrow.up")
+                            .font(.system(size: resumes ? 11 : 13, weight: .bold))
+                            .foregroundStyle(canSend || resumes ? Color.black : .secondary)
                             .frame(width: 30, height: 30)
-                            .background(canSend ? Color.white.opacity(0.92) : Color.primary.opacity(0.10), in: Circle())
+                            .background(canSend || resumes ? Color.white.opacity(0.92) : Color.primary.opacity(0.10), in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Send")
-                    .help("Send (↩)")
-                    .disabled(!canSend)
+                    .accessibilityLabel(resumes ? "Resume" : "Send")
+                    .help(resumes ? "Resume the stopped reply (↩)" : "Send (↩)")
+                    .disabled(!canSend && !resumes)
                 }
             }
             .frame(height: 30)
@@ -802,8 +871,6 @@ private struct Glass: NSViewRepresentable {
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
-        // Let a little of what's behind show through unblurred, so the glass reads as clear.
-        view.alphaValue = 0.86
         // Continuous corners start curving about 1.53 radii from each corner.
         let inset = ceil(Self.radius * 1.53)
         let size = NSSize(width: inset * 2 + 1, height: inset * 2 + 1)

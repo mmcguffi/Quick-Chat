@@ -10,7 +10,8 @@ final class ChatPanel: NSPanel {
     var chooseModel: (() -> Void)?
     var toggleFast: (() -> Void)?
     var stopReply: (() -> Void)?
-    var sendMessage: (() -> Void)?
+    /// True for ⌘⇧Return, which steers or queues the other way from Return.
+    var sendMessage: ((Bool) -> Void)?
     var navigate: ((_ key: Int, _ shift: Bool, _ isRepeat: Bool) -> Bool)?
     var showSettings: (() -> Void)?
     var newChat: (() -> Void)?
@@ -53,8 +54,9 @@ final class ChatPanel: NSPanel {
                 stopReply?()
                 return
             }
-            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)) && modifiers == .command {
-                if !event.isARepeat { sendMessage?() }
+            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)),
+               modifiers == .command || modifiers == [.command, .shift] {
+                if !event.isARepeat { sendMessage?(modifiers.contains(.shift)) }
                 return
             }
             if modifiers.isSubset(of: .shift),
@@ -227,8 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let chat = self?.chat, !chat.browsing { chat.toggleFast() }
             }
             window.stopReply = { [weak self] in self?.chat.stop() }
-            window.sendMessage = { [weak self] in
-                if let chat = self?.chat, !chat.browsing, !chat.picking { chat.send() }
+            window.sendMessage = { [weak self] other in
+                if let chat = self?.chat, !chat.browsing, !chat.picking { chat.send(other: other) }
             }
             window.navigate = { [weak self] key, shift, isRepeat in
                 guard let chat = self?.chat else { return false }
@@ -441,6 +443,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addChoices("Keep Each Chat For", #selector(setKeepHours(_:)), chosen: chat.keepHours, to: menu,
                    KeptChat.keepHours.map { ($0, KeptChat.duration(hours: $0).capitalized) })
         menu.items.last?.isEnabled = chat.keepCount > 0
+        addChoices("Return While Replying", #selector(setFollowUp(_:)), chosen: chat.followUp == .steer ? 0 : 1, to: menu,
+                   [(0, "Steers the Reply"), (1, "Queues the Message")])
         if let app = chat.destination {
             addChoices("⌘T Sends Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
                        chat.apps.map { (Destination.allCases.firstIndex(of: $0)!, $0.name) })
@@ -544,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setKeepCount(_ sender: NSMenuItem) { chat.keepCount = sender.tag }
 
     @objc private func setKeepHours(_ sender: NSMenuItem) { chat.keepHours = sender.tag }
+    @objc private func setFollowUp(_ sender: NSMenuItem) { chat.followUp = sender.tag == 0 ? .steer : .queue }
 
     @objc private func setIdleTimeout(_ sender: NSMenuItem) {
         chat.idleMinutes = sender.tag
