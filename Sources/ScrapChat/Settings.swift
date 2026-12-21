@@ -9,7 +9,7 @@ enum SettingChoices {
     static let clickOutside: [Choice] = [(0, "Stay on Top"), (1, "Hide")]
     static let followUp: [Choice] = [(0, "Steers the Reply"), (1, "Queues the Message")]
     static var idle: [Choice] {
-        [(1, "1 Minute"), (5, "5 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"), (60, "1 Hour"), (120, "2 Hours")]
+        [(1, "1 Minute"), (5, "5 Minutes"), (10, "10 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"), (60, "1 Hour"), (120, "2 Hours")]
             .map { ($0, "After \($1) Hidden") }
             + [(0, Shortcuts.shared.label(.newChat).map { "Only When I Press \($0)" } ?? "Only When I Choose New Chat")]
     }
@@ -280,7 +280,7 @@ struct SettingsView: View {
         }
         SettingsCard("Recent chats") {
             SettingRow("Keep Recent Chats",
-                       "How many earlier chats you can reopen" + (shortcuts.label(.browse).map { " with \($0)" } ?? "") + ".",
+                       "How many chats stay in the sidebar" + (shortcuts.label(.browse).map { " (\($0))" } ?? "") + ", counting the open one.",
                        reset: chat.keepCount != 0 ? { keep(count: 0) } : nil) {
                 ChoicePicker("Keep Recent Chats", SettingChoices.keepCount, chat.keepCount) { keep(count: $0) }
             }

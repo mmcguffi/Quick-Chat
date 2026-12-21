@@ -119,7 +119,7 @@ final class Chat: ObservableObject {
     @Published var showsInMenuBar = UserDefaults.standard.object(forKey: "showsInMenuBar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsInMenuBar, forKey: "showsInMenuBar") }
     }
-    /// How many earlier chats can be reopened, not counting the open one.
+    /// How many chats are kept, counting the open one.
     @Published var keepCount = min(max(UserDefaults.standard.integer(forKey: "keepChats"), 0), KeptChat.limit) {
         didSet {
             UserDefaults.standard.set(keepCount, forKey: "keepChats")
@@ -154,7 +154,10 @@ final class Chat: ObservableObject {
     var measuredWidth: (() -> CGFloat)?
     var recent: [KeptChat] { kept.filter { $0.id != current } }
     /// The open chat, then the recent ones.
-    var browsable: [KeptChat] { (openChat.map { [$0] } ?? []) + recent }
+    var browsable: [KeptChat] {
+        // One more than the limit can be left until the open chat has a reply.
+        openChat.map { [$0] + recent.prefix(max(keepCount - 1, 0)) } ?? recent
+    }
     /// Stands for the New Chat row above them, so there is always another row to move to.
     static let newChat = UUID()
     var browsesNewChat: Bool { browsing && browsed == Self.newChat }
@@ -527,7 +530,9 @@ final class Chat: ObservableObject {
     }
 
     private func allowed(count: Int, hours: Int) -> ArraySlice<KeptChat> {
-        recent.filter { $0.expires(after: hours) > .now }.prefix(count)
+        // The open chat takes a place once it has a reply. A message that fails to send must not cost an earlier chat.
+        let answered = messages.contains { !$0.fromUser }
+        return recent.filter { $0.expires(after: hours) > .now }.prefix(max(count - (answered ? 1 : 0), 0))
     }
 
     /// How many recent chats these settings would delete.
