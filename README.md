@@ -1,6 +1,6 @@
 # scrap chat
 
-A small Mac panel for quick, temporary chats with Claude and Codex models. Press **⇧⌘Space** anywhere, ask, and get back to what you were doing.
+A small Mac panel for quick, temporary chats with Claude and Codex models. Press **⇧⌘Space** anywhere, ask, and get back to what you were doing. If a chat turns into something bigger, move it to T3 Code, ChatGPT, Claude or Cursor and carry on there.
 
 <p align="center">
   <img src="docs/chat.png" width="620" alt="A scrap chat panel floating over the desktop, with a question about git and its answer">
@@ -8,7 +8,6 @@ A small Mac panel for quick, temporary chats with Claude and Codex models. Press
 
 - **Temporary:** a chat and its local files are deleted when it ends. You can choose to keep recent ones for up to 7 days.
 - **Read-only:** chats can only search the web and read files you drop, paste or name. They can’t change files or run commands.
-- **Easy to continue:** move a chat to T3 Code, ChatGPT, Claude or Cursor when it outgrows the panel.
 
 <p align="center">
   <img src="docs/sidebar.png" width="54%" alt="The sidebar of recent chats, with a preview of the selected one">
