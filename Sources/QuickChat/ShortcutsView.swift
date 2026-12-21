@@ -1,34 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A window listing every keyboard shortcut, where the changeable ones can be set, like T3 Code's keybindings.
-@MainActor
-final class ShortcutSettings: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
-
-    func open() {
-        if window == nil {
-            let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 640),
-                                        styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                                        backing: .buffered, defer: false)
-            window.title = "Keyboard Shortcuts"
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.minSize = NSSize(width: 460, height: 360)
-            window.contentView = NSHostingView(rootView: ShortcutsView(shortcuts: .shared))
-            window.delegate = self
-            window.center()
-            self.window = window
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    // The shortcut that opens Quick Chat is off while one is being typed, so leaving the window ends that.
-    func windowDidResignKey(_ notification: Notification) { Shortcuts.shared.recording = false }
-    func windowWillClose(_ notification: Notification) { Shortcuts.shared.recording = false }
-}
-
+/// Lists every keyboard shortcut, where the changeable ones can be set, like T3 Code's keybindings.
 struct ShortcutsView: View {
     @ObservedObject var shortcuts: Shortcuts
     @State private var search = ""
@@ -95,7 +68,6 @@ struct ShortcutsView: View {
                 .padding(.bottom, 16)
             }
         }
-        .frame(minWidth: 460, minHeight: 360)
         .onDisappear { stopRecording() }
         .onChange(of: shortcuts.recording) { _, active in
             if !active && recording != nil { stopRecording() }

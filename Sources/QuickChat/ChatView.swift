@@ -209,7 +209,7 @@ struct ChatView: View {
     private var keepingHint: String {
         if chat.keepCount == 0 {
             return shortcuts.label(.settings).map { "Press \($0) to turn on Keep Recent Chats." }
-                ?? "Turn on Keep Recent Chats in the settings menu."
+                ?? "Turn on Keep Recent Chats in Settings."
         }
         if chat.browsable.isEmpty { return "Your chats appear here." }
         return "Keeping your last \(chat.keepCount == 1 ? "chat" : "\(chat.keepCount) chats") for "

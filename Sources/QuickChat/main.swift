@@ -55,16 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let compactHeight: CGFloat = 92
     private let chat = Chat()
     private let modelSettings = ModelSettings()
-    private let shortcutSettings = ShortcutSettings()
+    private lazy var settings = Settings(chat: chat)
     private let menu = NSMenu(title: "Quick Chat")
     private var statusItem: NSStatusItem?
     private var panel: ChatPanel?
     private var layoutObserver: AnyCancellable?
     private var outsideClicks: Any?
-    private var hidesOnClickOutside: Bool {
-        get { UserDefaults.standard.bool(forKey: "hidesOnClickOutside") }
-        set { UserDefaults.standard.set(newValue, forKey: "hidesOnClickOutside") }
-    }
     /// Where the panel is heading while it animates.
     private var goal: NSRect?
     /// Counts the changes, as two of them can have the same goal.
@@ -102,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = mainMenu
 
         chat.manageModels = { [weak self] in self?.manageModels() }
+        settings.manageModels = { [weak self] in self?.manageModels() }
+        settings.reviewProblems = { [weak self] in self?.showProblems() }
         modelSettings.onClose = { [weak self] changed in self?.chat.modelSettingsClosed(changed: changed) }
 
         menu.delegate = self
@@ -300,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The other app takes the keyboard either way. Until hidden, the panel floats above its windows.
     private func clickedOutside() {
-        guard hidesOnClickOutside, let panel, panel.attachedSheet == nil,
+        guard chat.hidesOnClickOutside, let panel, panel.attachedSheet == nil,
               !panel.frame.contains(NSEvent.mouseLocation) else { return }
         hide()
     }
@@ -329,15 +327,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard chat.browsing else { return false }
             // Holding the keys must not run through the whole list.
             if !isRepeat { chat.deleteBrowsed() }
-        case .settings: showSettingsMenu()
+        case .settings: if !isRepeat { openSettings() }
         case .shortcuts: if !isRepeat { openShortcuts() }
         }
         return true
     }
 
+    @objc private func openSettings() {
+        // The sidebar of recent chats has settings of its own.
+        let page: SettingsPage? = chat.browsing ? .chats : nil
+        hide()
+        settings.open(page)
+    }
+
     @objc private func openShortcuts() {
         hide()
-        shortcutSettings.open()
+        settings.open(.shortcuts)
     }
 
     private func leaveModelButton() {
@@ -388,13 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showSettingsMenu() {
-        guard let content = panel?.contentView else { return }
-        let anchor = NSPoint(x: 12, y: content.isFlipped ? 12 : content.bounds.height - 12)
-        menu.popUp(positioning: nil, at: anchor, in: content)
-    }
-
-    /// The menu bar icon, a right-click on the panel and ⌘, all show this menu.
+    /// The menu bar icon and a right-click on the panel show this menu.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
@@ -429,20 +428,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Delete Recent Chats", #selector(deleteRecentChats), to: recent)
         }
         menu.addItem(.separator())
-        addChoices("When I Click Outside", #selector(setClickOutside(_:)), chosen: hidesOnClickOutside ? 1 : 0, to: menu,
-                   [(0, "Stay on Top"), (1, "Hide")])
+        add("Settings…", #selector(openSettings), to: menu, shortcut: .settings)
+        addChoices("When I Click Outside", #selector(setClickOutside(_:)), chosen: chat.hidesOnClickOutside ? 1 : 0, to: menu,
+                   SettingChoices.clickOutside)
         addChoices("Start New Chat", #selector(setIdleTimeout(_:)), chosen: chat.idleMinutes, to: menu,
-                   [(1, "1 Minute"), (5, "5 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"), (60, "1 Hour"),
-                    (120, "2 Hours")].map { ($0, "After \($1) Hidden") }
-                       + [(0, Shortcuts.shared.label(.newChat).map { "Only When I Press \($0)" } ?? "Only When I Choose New Chat")])
+                   SettingChoices.idle)
         addChoices("Keep Recent Chats", #selector(setKeepCount(_:)), chosen: chat.keepCount, to: menu,
-                   [(0, "None"), (1, "Last Chat")]
-                       + [2, 3, 5, 10, KeptChat.limit].map { ($0, "Last \($0) Chats") })
+                   SettingChoices.keepCount)
         addChoices("Keep Each Chat For", #selector(setKeepHours(_:)), chosen: chat.keepHours, to: menu,
-                   KeptChat.keepHours.map { ($0, KeptChat.duration(hours: $0).capitalized) })
+                   SettingChoices.keepHours)
         menu.items.last?.isEnabled = chat.keepCount > 0
         addChoices("Return While Replying", #selector(setFollowUp(_:)), chosen: chat.followUp == .steer ? 0 : 1, to: menu,
-                   [(0, "Steers the Reply"), (1, "Queues the Message")])
+                   SettingChoices.followUp)
         if let app = chat.destination {
             addChoices(Shortcuts.shared.label(.moveChat).map { "\($0) Sends Chats To" } ?? "Move Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
                        chat.apps.map { (Destination.allCases.firstIndex(of: $0)!, $0.name) })
@@ -548,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setKeepHours(_ sender: NSMenuItem) { chat.keepHours = sender.tag }
     @objc private func setFollowUp(_ sender: NSMenuItem) { chat.followUp = sender.tag == 0 ? .steer : .queue }
 
-    @objc private func setClickOutside(_ sender: NSMenuItem) { hidesOnClickOutside = sender.tag == 1 }
+    @objc private func setClickOutside(_ sender: NSMenuItem) { chat.hidesOnClickOutside = sender.tag == 1 }
 
     @objc private func setIdleTimeout(_ sender: NSMenuItem) {
         chat.idleMinutes = sender.tag

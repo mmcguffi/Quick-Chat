@@ -86,13 +86,18 @@ final class Chat: ObservableObject {
     @Published private var fastModels = Set(UserDefaults.standard.stringArray(forKey: "fastModels") ?? []) {
         didSet { UserDefaults.standard.set(fastModels.sorted(), forKey: "fastModels") }
     }
-    @Published var idleMinutes = UserDefaults.standard.object(forKey: "t3IdleMinutes") as? Int ?? 30 {
+    static let defaultIdleMinutes = 30
+    @Published var idleMinutes = UserDefaults.standard.object(forKey: "t3IdleMinutes") as? Int ?? defaultIdleMinutes {
         didSet {
             UserDefaults.standard.set(idleMinutes, forKey: "t3IdleMinutes")
             scheduleReset()
         }
     }
 
+    /// Whether a click in another app hides the panel. Otherwise it stays on top, without the keyboard.
+    @Published var hidesOnClickOutside = UserDefaults.standard.bool(forKey: "hidesOnClickOutside") {
+        didSet { UserDefaults.standard.set(hidesOnClickOutside, forKey: "hidesOnClickOutside") }
+    }
     /// How many earlier chats can be reopened, not counting the open one.
     @Published var keepCount = min(max(UserDefaults.standard.integer(forKey: "keepChats"), 0), KeptChat.limit) {
         didSet {
@@ -226,13 +231,17 @@ final class Chat: ObservableObject {
         query = ""
     }
 
-    /// The menu has the details.
+    /// Settings and the menu have the details.
     private func warnAboutProblems() {
         guard messages.isEmpty, !busy else { return }
         error = ChatFolder.problems().isEmpty ? nil
-            : "An earlier chat may not be fully deleted. "
-                + (Shortcuts.shared.label(.settings).map { "Press \($0) and choose" } ?? "Open the settings menu and choose")
-                + " Deletion Problem for details."
+            : "An earlier chat may not be fully deleted. See Chats in Settings\(Shortcuts.shared.hint(.settings)) for details."
+    }
+
+    /// Brings what the Settings window shows up to date.
+    func refreshSettings() {
+        loadModels()
+        findApps()
     }
 
     private func loadModels() {
@@ -491,9 +500,16 @@ final class Chat: ObservableObject {
         kept[index].lastUsed = .now
     }
 
+    private func allowed(count: Int, hours: Int) -> ArraySlice<KeptChat> {
+        recent.filter { $0.expires(after: hours) > .now }.prefix(count)
+    }
+
+    /// How many recent chats these settings would delete.
+    func losses(count: Int, hours: Int) -> Int { recent.count - allowed(count: count, hours: hours).count }
+
     /// Deletes chats that are over the limit or expired, then waits for the next one to expire.
     private func trim() {
-        let allowed = Set(recent.filter { $0.expires(after: keepHours) > .now }.prefix(keepCount).map(\.id))
+        let allowed = Set(allowed(count: keepCount, hours: keepHours).map(\.id))
         kept.removeAll { $0.id != current && !allowed.contains($0.id) }
         KeptChat.save(kept)
         if browsing, !browsesNewChat || browsable.isEmpty, !browsable.contains(where: { $0.id == browsed }) {

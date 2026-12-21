@@ -104,7 +104,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .moveChat: "Move Chat to App"
         case .deleteChat: "Delete Chat"
         case .hide: "Hide Quick Chat"
-        case .settings: "Settings Menu"
+        case .settings: "Settings"
         case .shortcuts: "Keyboard Shortcuts"
         }
     }
