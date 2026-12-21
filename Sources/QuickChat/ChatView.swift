@@ -23,9 +23,10 @@ struct ChatView: View {
     private var aside: Bool { previewing || chat.browsesNewChat }
     private var hasConversation: Bool { aside || !chat.messages.isEmpty || chat.error != nil }
     private var typed: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var canSend: Bool { chat.moving == nil && typed }
+    private var written: Bool { typed || !chat.draftFiles.isEmpty }
+    private var canSend: Bool { chat.moving == nil && written }
     /// Return resumes the stopped reply while nothing is typed.
-    private var resumes: Bool { !typed && chat.canResume }
+    private var resumes: Bool { !written && chat.canResume }
 
     /// Once a chat has started, the model button is just an icon until it is of interest.
     private var namesModel: Bool {
@@ -257,10 +258,11 @@ struct ChatView: View {
                     if chat.busy && !aside {
                         HStack(spacing: 8) {
                             ProviderIcon(provider: chat.answering.provider, name: chat.answering.providerName)
-                            ShimmerText(text: chat.moving != nil ? movingHint : chat.stopping ? "Stopping" : messages.last?.fromUser == false ? "Writing" : "Thinking")
+                            ShimmerText(text: chat.moving != nil ? movingHint : chat.stopping ? "Stopping" : chat.activity ?? (messages.last?.fromUser == false ? "Writing" : "Thinking"))
                         }
                         .accessibilityElement(children: .combine)
                     }
+                    if chat.needsFullApp, !chat.busy, !aside { handoff }
                     if let error = chat.error, !aside {
                         Text(error)
                             .font(.system(size: 12))
@@ -277,8 +279,44 @@ struct ChatView: View {
             .coordinateSpace(.named("conversation"))
             .onChange(of: messages.last?.text) { proxy.scrollTo("latest", anchor: .bottom) }
             .onChange(of: chat.busy) { proxy.scrollTo("latest", anchor: .bottom) }
+            .onChange(of: chat.needsFullApp) { proxy.scrollTo("latest", anchor: .bottom) }
             .onAppear { proxy.scrollTo("latest", anchor: .bottom) }
         }
+    }
+
+    /// Offers an app that can do what the chat can't.
+    private var handoff: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This needs more than Quick Chat can do").font(.system(size: 13, weight: .medium))
+                Text(chat.destination == nil ? "It can read what you share, but not change files, run commands or use your accounts."
+                                             : "It can only read what you share.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if let app = chat.destination {
+                Button { chat.continueInApp() } label: {
+                    Text("Continue in \(app.name)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Color.white.opacity(0.92), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(app == .t3 ? "Move this chat to T3 Code and send your last message there, where it can change files and run commands"
+                                 : "Open this chat in \(app.name)")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 
     /// Above the highlighted text, or below it when there's no room.
@@ -320,10 +358,17 @@ struct ChatView: View {
                         .foregroundStyle(.secondary)
                         .help("Sent while the reply above was being written, and added to it")
                 }
-                MessageText(content: message.content, hugs: true)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                if !message.files.isEmpty {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        ForEach(message.files) { FileChip(file: $0) }
+                    }
+                }
+                if !message.text.isEmpty {
+                    MessageText(content: message.content, hugs: true)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             }
             .padding(.leading, 90)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -342,7 +387,7 @@ struct ChatView: View {
                     Image(systemName: "clock")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    Text(message.text.replacingOccurrences(of: "\n", with: " "))
+                    Text(KeptChat.title(for: message.text, files: message.files))
                         .font(.system(size: 13))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -364,7 +409,7 @@ struct ChatView: View {
                 .frame(height: 28)
                 .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Queued: \(message.text)")
+                .accessibilityLabel("Queued: \(KeptChat.title(for: message.text, files: message.files))")
             }
             if !chat.busy {
                 Text("Held because the reply didn’t finish. Send it now, or remove it.")
@@ -379,29 +424,44 @@ struct ChatView: View {
 
     // MARK: Composer
 
+    /// What the model can read once the message is sent. Shown while typing, so a path never opens anything unseen.
+    private var draftFiles: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(chat.draftFiles) { file in FileChip(file: file) { chat.removeFile(file) } }
+            }
+            .padding(.horizontal, 4)
+        }
+        .scrollIndicators(.never)
+        .frame(height: 26)
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Composer(text: $chat.draft, handle: composerHandle, onFocus: {
-                // AppKit can report this in the middle of a view update.
-                DispatchQueue.main.async {
-                    selection = nil
-                    if chat.picking, !searching { chat.closePicker() }
-                }
-            }, onSend: { chat.send() }, onTab: { chat.onModelButton = true })
-                .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying." + (shortcuts.label(.browse).map { " Press \($0) to go back." } ?? "") : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
-                                 : chat.browsesOpenChat ? "Press Return to keep chatting…"
-                                 : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
-                                                                                            : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
-                                 : chat.canResume ? "Press Return to resume, or write something new…"
-                                 : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
-                             // The whole message box is dimmed beside the sidebar.
-                             shown: chat.draft.isEmpty, brightness: chat.browsing ? 0.74 : 0.48)
-                .font(.system(size: 16))
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    chat.draftGrowth = max(0, $0 - Composer.lineHeight)
-                }
-                .padding(.horizontal, 8)
+            VStack(alignment: .leading, spacing: 10) {
+                if !chat.draftFiles.isEmpty { draftFiles }
+                Composer(text: $chat.draft, handle: composerHandle, onFocus: {
+                    // AppKit can report this in the middle of a view update.
+                    DispatchQueue.main.async {
+                        selection = nil
+                        if chat.picking, !searching { chat.closePicker() }
+                    }
+                }, onSend: { chat.send() }, onTab: { chat.onModelButton = true }, onAttach: { chat.attach(from: $0) })
+                    .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying." + (shortcuts.label(.browse).map { " Press \($0) to go back." } ?? "") : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
+                                     : chat.browsesOpenChat ? "Press Return to keep chatting…"
+                                     : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
+                                                                                                : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
+                                     : chat.canResume ? "Press Return to resume, or write something new…"
+                                     : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
+                                 // The whole message box is dimmed beside the sidebar.
+                                 shown: chat.draft.isEmpty, brightness: chat.browsing ? 0.74 : 0.48)
+                    .font(.system(size: 16))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                chat.draftGrowth = max(0, $0 - Composer.lineHeight)
+            }
 
             HStack(spacing: 6) {
                 Button { chat.picking ? chat.closePicker() : chat.openPicker() } label: {
@@ -432,7 +492,7 @@ struct ChatView: View {
                 .help("Choose model and thinking level (\(shortcuts.label(.chooseModel).map { "\($0), or " } ?? "")Tab then ↩)")
 
                 Spacer(minLength: 0)
-                if chat.busy && chat.moving == nil && typed {
+                if chat.busy && chat.moving == nil && written {
                     Button { chat.send() } label: {
                         Image(systemName: chat.followUp == .steer ? "arrow.turn.down.right" : "text.append")
                             .font(.system(size: 12, weight: .bold))
@@ -705,6 +765,42 @@ struct ChatView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(effort.label)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct FileChip: View {
+    let file: SharedFile
+    var remove: (() -> Void)?
+
+    private var symbol: String {
+        guard let path = file.path else { return "photo" }
+        let kind = try? URL(filePath: path).resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
+        return kind?.isDirectory == true ? "folder" : kind?.contentType?.conforms(to: .image) == true ? "photo" : "doc"
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200).fixedSize(horizontal: true, vertical: false)
+            if file.namesOnly { Text("names only").foregroundStyle(.secondary) }
+            if let remove {
+                Button(action: remove) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 14, height: 18).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Don’t share \(file.name)")
+                .help("Don’t share this")
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.leading, 9)
+        .padding(.trailing, remove == nil ? 9 : 5)
+        .frame(height: 26)
+        .background(Color.primary.opacity(0.10), in: Capsule())
+        .help((file.path.map(FileAccess.shorten) ?? file.name)
+              + (file.namesOnly ? "\nThe chat sees the names in here, not what is inside them." : "\nThe chat can read this."))
+        .accessibilityElement(children: .contain)
     }
 }
 

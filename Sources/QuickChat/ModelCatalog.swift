@@ -182,17 +182,31 @@ enum ModelCatalog {
     }
 
     /// Gives a chat's backend the same providers, and the keys saved for them. Those that could keep copies
-    /// of a chat are turned off.
-    static func copySettings(to backend: URL) throws {
+    /// of a chat are turned off, and the others get only Quick Chat's own tools.
+    static func copySettings(to backend: URL, tools: ChatTools) async throws {
         let userdata = backend.appending(path: "userdata")
         try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
-        if let providers = providers() as? [String: [String: Any]] {
-            let safe = providers.map { id, value in
-                let known = Account.tools[value["driver"] as? String ?? id] != nil
-                return (id, known ? value : value.merging(["enabled": false]) { $1 })
+        var providers = providers() as? [String: [String: Any]] ?? [:]
+        // T3 adds these by itself when they are missing, with all of their tools.
+        for driver in Account.tools.keys where providers[driver] == nil { providers[driver] = ["driver": driver] }
+        for (id, value) in providers {
+            let driver = value["driver"] as? String ?? id
+            var config = value["config"] as? [String: Any] ?? [:]
+            let limits = Account.tools[driver] == nil ? nil : await tools.arguments(
+                for: driver, program: config["binaryPath"] as? String, home: (config["homePath"] as? String).flatMap { $0.isEmpty ? nil : expand($0) })
+            if let limits {
+                // Replaces the user's own arguments, as those could bring tools back.
+                config["launchArgs"] = limits
+                providers[id]?["config"] = config
+                providers[id]?["environment"] = (value["environment"] as? [[String: Any]])?.filter {
+                    $0["name"] as? String != ChatTools.overridingVariable
+                }
+            } else {
+                providers[id]?["enabled"] = false
             }
-            write(["providerInstances": Dictionary(uniqueKeysWithValues: safe)], to: backend)
         }
+        try JSONSerialization.data(withJSONObject: ["providerInstances": providers])
+            .write(to: userdata.appending(path: "settings.json"), options: .atomic)
         let secrets = home.appending(path: "userdata/secrets")
         if FileManager.default.fileExists(atPath: secrets.path) {
             try FileManager.default.createSymbolicLink(at: userdata.appending(path: "secrets"), withDestinationURL: secrets)

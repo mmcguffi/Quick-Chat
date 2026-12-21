@@ -20,5 +20,15 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
 </dict>
 </plist>

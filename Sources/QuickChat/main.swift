@@ -41,6 +41,18 @@ final class ChatPanel: NSPanel {
 /// SwiftUI ignores a menu set on its hosting view, so offer it wherever nothing has its own.
 /// Text keeps its Copy and Paste menu.
 final class PanelContent: NSHostingView<ChatView> {
+    /// Shares files dropped anywhere on the panel with the chat.
+    var onDrop: ((NSPasteboard) -> Bool)? {
+        didSet { registerForDraggedTypes([.fileURL, .png, .tiff]) }
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        Chat.canAttach(from: sender.draggingPasteboard) && !rootView.chat.browsing ? .copy : []
+    }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { true }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) == true }
+
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
 }
 
@@ -198,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // The compact layout would otherwise cap the window height and block expansion.
             content.sizingOptions = []
             content.menu = menu
+            content.onDrop = { [weak self] in self?.chat.attach(from: $0) == true }
             window.contentView = content
             window.cancel = { [weak self] in
                 guard let self else { return }
@@ -562,6 +575,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel?.makeFirstResponder(nil)
         chat.hide()
     }
+}
+
+// Claude Code and Codex start this program again to read files for a chat.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == FileTools.argument {
+    FileTools.serve(sharedList: CommandLine.arguments[2])
 }
 
 let app = NSApplication.shared
