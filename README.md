@@ -34,7 +34,14 @@ Or follow [INSTALL.md](INSTALL.md) yourself. You need macOS 14, Swift 6, T3’s 
 | **⌘T** | Move the chat selected there to another app |
 | **⌘.** | Stop the reply |
 | **⌘⇧Return** | Queue a message during a reply (**Return** steers it) |
-| **⌘,** | Settings, where you can change these |
+| **⌘,** | Settings |
+
+You can change every shortcut above in Settings, along with the model, how long chats are kept, and what a click outside does.
+
+<p align="center">
+  <img src="docs/settings.png" width="49%" alt="The General page of Settings">
+  <img src="docs/shortcuts.png" width="49%" alt="The Keyboard Shortcuts page of Settings, where a click on a shortcut changes it">
+</p>
 
 ## Privacy
 
