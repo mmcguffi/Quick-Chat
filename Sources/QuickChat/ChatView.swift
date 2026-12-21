@@ -45,7 +45,7 @@ struct ChatView: View {
         // the panel and AppKit would center it: the chat would jump right and down, then slide back.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottomTrailing)
         // Brighter than the system's text colors, which fade on clear glass over a white page.
-        .foregroundStyle(.white, Color.white.opacity(0.74))
+        .foregroundStyle(.white, Color.white.opacity(0.62))
         .background(Graphite())
         .clipShape(shape)
         .overlay {
@@ -394,7 +394,8 @@ struct ChatView: View {
                                                                                             : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
                                  : chat.canResume ? "Press Return to resume, or write something new…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
-                             shown: chat.draft.isEmpty)
+                             // The whole message box is dimmed beside the sidebar.
+                             shown: chat.draft.isEmpty, brightness: chat.browsing ? 0.74 : 0.48)
                 .font(.system(size: 16))
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
@@ -912,10 +913,10 @@ private struct Glass: NSViewRepresentable {
 
 private extension View {
     /// macOS ignores the color of a text field's own prompt, which is too faint to read on clear glass.
-    func placeholder(_ text: String, shown: Bool) -> some View {
+    func placeholder(_ text: String, shown: Bool, brightness: Double = 0.48) -> some View {
         background(alignment: .leading) {
             if shown {
-                Text(text).foregroundStyle(Color.white.opacity(0.74)).lineLimit(1).accessibilityHidden(true)
+                Text(text).foregroundStyle(Color.white.opacity(brightness)).lineLimit(1).accessibilityHidden(true)
             }
         }
     }
