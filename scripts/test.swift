@@ -185,6 +185,8 @@ guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
     print("Run this with scripts/test.sh, which keeps it away from your own chats.")
     exit(2)
 }
+// An interrupted run can leave some.
+UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
 NSApplication.shared.setActivationPolicy(.accessory)
 do {
     try checkKeptChats()
