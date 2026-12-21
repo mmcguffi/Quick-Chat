@@ -29,15 +29,8 @@ When a chat ends, Quick Chat deletes its workspace and the sessions Claude Code 
 
 ## Credits
 
-- **[shuaibird’s Quick Chat](https://github.com/shuaibird/Quick-Chat)** inspired this app, which began as a fork of it. It was itself inspired by the chat bar in OpenAI’s ChatGPT Classic. None of its code remains here.
-- **[T3 Code](https://github.com/pingdotgg/t3code)** provides the engine that runs every chat, and much of the look.
-
-| | This app | shuaibird’s Quick Chat | T3 Code |
-| --- | --- | --- | --- |
-| **For** | Temporary questions | ChatGPT in a panel | Coding with agents |
-| **Models** | Claude and Codex | ChatGPT | Claude Code, Codex and more |
-| **Chats** | Deleted by default | In your ChatGPT history | Saved as threads |
-| **Can edit files** | No | No | Yes |
+- **[shuaibird’s Quick Chat](https://github.com/shuaibird/Quick-Chat)** inspired this app, which began as a fork of it. It was itself inspired by the chat bar in OpenAI’s ChatGPT Classic. It puts ChatGPT’s website in a panel and keeps your chats in your ChatGPT history. This app runs Claude and Codex models, deletes chats by default, and shares none of its code.
+- **[T3 Code](https://github.com/pingdotgg/t3code)** provides the engine that runs every chat, and much of the look. It is a full app for coding with agents. This one only answers quick questions.
 
 This is a separate project, not made or endorsed by shuaibird, T3 Tools or OpenAI.
 
