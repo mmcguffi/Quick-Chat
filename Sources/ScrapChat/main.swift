@@ -53,6 +53,14 @@ final class PanelContent: NSHostingView<ChatView> {
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { true }
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) == true }
 
+    /// One click on the close button is enough while another app has the keyboard, as for any window.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return super.acceptsFirstMouse(for: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        let fromTop = isFlipped ? point.y : bounds.height - point.y
+        return bounds.width - point.x <= CloseButton.size && fromTop <= CloseButton.size || super.acceptsFirstMouse(for: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
 }
 
@@ -111,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = mainMenu
 
         chat.openSettings = { [weak self] in self?.openSettings() }
+        chat.hidePanel = { [weak self] in self?.hide() }
         chat.manageModels = { [weak self] in self?.manageModels() }
         settings.manageModels = { [weak self] in self?.manageModels() }
         settings.reviewProblems = { [weak self] in self?.showProblems() }
