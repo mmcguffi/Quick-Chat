@@ -1,11 +1,12 @@
 import AppKit
 
-/// A close button across the panel's top left corner, like a notification's. It shows while the pointer is near.
+/// A close button across the panel's top left corner, like a notification's.
+/// It shows while the pointer is over the panel or near the corner.
 ///
 /// It reaches past the panel, so it has a window of its own. The clear parts of that window notice the
 /// pointer, but clicks and scrolling go to whatever is under them.
 final class CloseButtonWindow: NSPanel {
-    /// How far from the corner the pointer is noticed.
+    /// How far from the corner the pointer is noticed outside the panel.
     private static let reach: CGFloat = 60
     private static let size: CGFloat = 22
     /// From the corner to the button's center, which puts it on the rounded edge.
@@ -15,6 +16,7 @@ final class CloseButtonWindow: NSPanel {
     private weak var panel: NSWindow?
     private let hint: () -> String
     private var observers: [NSObjectProtocol] = []
+    private var areas: [(NSView, NSTrackingArea)] = []
     private var near = false
 
     init(on panel: NSWindow, hint: @escaping () -> String, close: @escaping () -> Void) {
@@ -30,8 +32,7 @@ final class CloseButtonWindow: NSPanel {
         hidesOnDeactivate = false
         level = panel.level
         collectionBehavior = panel.collectionBehavior
-        let surroundings = Surroundings(frame: .zero)
-        surroundings.changed = { [weak self] in self?.look() }
+        let surroundings = NSView()
         surroundings.addSubview(button)
         contentView = surroundings
         button.close = close
@@ -54,41 +55,45 @@ final class CloseButtonWindow: NSPanel {
     func attach() {
         guard let panel else { return }
         button.toolTip = hint()
+        // The pointer may have moved while this was hidden.
+        near = false
+        button.alphaValue = 0
         follow()
         if parent == nil { panel.addChildWindow(self, ordered: .above) }
-        look()
     }
 
     private func follow() {
         guard let panel else { return }
         setFrameOrigin(NSPoint(x: panel.frame.minX - Self.reach, y: panel.frame.maxY - Self.reach))
+        let before = near
         look()
+        // The panel came to the pointer. Only an area added now is sure to report the pointer leaving.
+        if areas.isEmpty || near != before { watch() }
     }
 
+    private func watch() {
+        for (view, area) in areas { view.removeTrackingArea(area) }
+        areas = [contentView, panel?.contentView].compactMap { $0 }.map { ($0, $0.noticePointer(for: self)) }
+    }
+
+    override func mouseEntered(with event: NSEvent) { look() }
+    override func mouseExited(with event: NSEvent) { look() }
+
     private func look() {
-        let now = panel?.isVisible == true && frame.contains(NSEvent.mouseLocation)
+        guard let panel else { return }
+        let pointer = NSEvent.mouseLocation
+        // Unlike contains, this gets the pixels along the top and bottom edges right.
+        let now = panel.isVisible && (NSMouseInRect(pointer, panel.frame, false) || NSMouseInRect(pointer, frame, false))
         guard now != near else { return }
         near = now
         NSAnimationContext.runAnimationGroup { context in
             context.duration = now ? 0.12 : 0.2
             button.animator().alphaValue = now ? 1 : 0
+        } completionHandler: { [weak self] in
+            // The pointer can leave before the areas are in place.
+            MainActor.assumeIsolated { self?.look() }
         }
     }
-}
-
-/// Reports when the pointer comes near the corner or leaves.
-private final class Surroundings: NSView {
-    var changed: (() -> Void)?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        noticePointer()
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func mouseEntered(with event: NSEvent) { changed?() }
-    override func mouseExited(with event: NSEvent) { changed?() }
 }
 
 private final class CloseButton: NSButton {
@@ -107,7 +112,7 @@ private final class CloseButton: NSButton {
         target = self
         action = #selector(press)
         wantsLayer = true
-        noticePointer()
+        noticePointer(for: self)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -133,7 +138,9 @@ private final class CloseButton: NSButton {
 
 private extension NSView {
     /// Also while another app is in front.
-    func noticePointer() {
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    @discardableResult func noticePointer(for owner: NSResponder) -> NSTrackingArea {
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: owner)
+        addTrackingArea(area)
+        return area
     }
 }
