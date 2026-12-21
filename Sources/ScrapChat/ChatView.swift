@@ -55,12 +55,6 @@ struct ChatView: View {
                                startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
         }
-        .overlay(alignment: .topTrailing) {
-            // The model list fills this corner during a chat, and Esc closes that first.
-            if !(chat.picking && hasConversation) {
-                CloseButton(hint: "Hide scrap chat\(shortcuts.hint(.hide))") { chat.hidePanel?() }
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             // The click that brought the panel back may also have started highlighting text.
             DispatchQueue.main.async {
@@ -286,8 +280,6 @@ struct ChatView: View {
                 .overlay { GeometryReader { quoteButton(in: $0) } }
             }
             .coordinateSpace(.named("conversation"))
-            // Below the close button.
-            .contentMargins(.top, 26, for: .scrollIndicators)
             .onChange(of: messages.last?.text) { proxy.scrollTo("latest", anchor: .bottom) }
             .onChange(of: chat.busy) { proxy.scrollTo("latest", anchor: .bottom) }
             .onChange(of: chat.needsFullApp) { proxy.scrollTo("latest", anchor: .bottom) }
@@ -812,32 +804,6 @@ private struct FileChip: View {
         .help((file.path.map(FileAccess.shorten) ?? file.name)
               + (file.namesOnly ? "\nThe chat sees the names in here, not what is inside them." : "\nThe chat can read this."))
         .accessibilityElement(children: .contain)
-    }
-}
-
-/// Hides the panel. It sits in the corner, clear of the messages, and stays faint until pointed at.
-struct CloseButton: View {
-    /// Easier to hit than it looks.
-    static let size: CGFloat = 30
-
-    let hint: String
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 6.5, weight: .bold))
-                .foregroundStyle(Color.white.opacity(hovered ? 0.9 : 0.42))
-                .frame(width: 14, height: 14)
-                .background(Color.white.opacity(hovered ? 0.24 : 0.10), in: Circle())
-                .frame(width: Self.size, height: Self.size)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel("Hide")
-        .help(hint)
     }
 }
 

@@ -53,14 +53,6 @@ final class PanelContent: NSHostingView<ChatView> {
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { true }
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) == true }
 
-    /// One click on the close button is enough while another app has the keyboard, as for any window.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        guard let event else { return super.acceptsFirstMouse(for: event) }
-        let point = convert(event.locationInWindow, from: nil)
-        let fromTop = isFlipped ? point.y : bounds.height - point.y
-        return bounds.width - point.x <= CloseButton.size && fromTop <= CloseButton.size || super.acceptsFirstMouse(for: event)
-    }
-
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
 }
 
@@ -79,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu(title: "scrap chat")
     private var statusItem: NSStatusItem?
     private var panel: ChatPanel?
+    private var closeButton: CloseButtonWindow?
     private var layoutObserver: AnyCancellable?
     private var iconObserver: AnyCancellable?
     private var outsideClicks: Any?
@@ -119,7 +112,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = mainMenu
 
         chat.openSettings = { [weak self] in self?.openSettings() }
-        chat.hidePanel = { [weak self] in self?.hide() }
         chat.manageModels = { [weak self] in self?.manageModels() }
         settings.manageModels = { [weak self] in self?.manageModels() }
         settings.reviewProblems = { [weak self] in self?.showProblems() }
@@ -291,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             window.center()
             panel = window
+            closeButton = CloseButtonWindow(on: window, hint: { "Hide scrap chat\(Shortcuts.shared.hint(.hide))" }) { [weak self] in self?.hide() }
             chat.measuredWidth = { [weak self, weak window] in
                 guard let self, let window else { return 0 }
                 return (self.goal ?? window.frame).width - self.sidebarWidth
@@ -314,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chat.show()
         // A nonactivating panel takes the keyboard and returns it to the current app on hide.
         panel?.makeKeyAndOrderFront(nil)
+        closeButton?.attach()
         guard outsideClicks == nil else { return }
         // Only sees clicks meant for other apps, so the panel and its menus don't count.
         outsideClicks = NSEvent.addGlobalMonitorForEvents(
