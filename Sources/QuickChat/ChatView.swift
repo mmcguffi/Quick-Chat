@@ -25,15 +25,17 @@ struct ChatView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .bottom, spacing: 0) {
             if chat.browsing {
                 sidebar
                 divider
             }
             main.frame(width: chat.pinnedWidth)
         }
-        // The right edge stays put, so the sidebar slides out from behind the left one.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        // The right and bottom edges stay put, so the sidebar slides out from behind the chat. The
+        // sidebar arrives before the panel grows, and without the minimums this would be bigger than
+        // the panel and AppKit would center it: the chat would jump right and down, then slide back.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottomTrailing)
         // Brighter than the system's text colors, which fade on clear glass over a white page.
         .foregroundStyle(.white, Color.white.opacity(0.74))
         .background(Graphite())
@@ -90,7 +92,8 @@ struct ChatView: View {
                 modelPicker
             }
         }
-        .frame(maxHeight: .infinity, alignment: hasConversation ? .bottom : .top)
+        // While the panel is still growing, what doesn't fit yet is cut off at the far end.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: hasConversation ? .bottom : .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
