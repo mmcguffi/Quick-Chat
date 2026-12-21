@@ -15,6 +15,8 @@ final class Chat: ObservableObject {
         var content = RichText.empty
         /// Sent while the reply above it was being written, and added to that reply.
         var steered = false
+        /// What the user shared with it, including the paths it names.
+        var files: [SharedFile] = []
     }
 
     /// What Return does while a reply is being written, as in T3 Code. ⌘⇧Return does the other.
@@ -23,6 +25,7 @@ final class Chat: ObservableObject {
     struct Queued: Identifiable {
         let id = UUID()
         let text: String
+        var files: [SharedFile] = []
     }
 
     enum PickerColumn { case providers, models, efforts }
@@ -56,7 +59,19 @@ final class Chat: ObservableObject {
             highlighted = listed.first?.id
         }
     }
-    @Published var draft = ""
+    @Published var draft = "" {
+        didSet { if draft != oldValue { findMentions() } }
+    }
+    /// What was dropped or pasted into the message being written.
+    @Published private(set) var attached: [SharedFile] = []
+    /// The files and folders whose paths the message has.
+    @Published private(set) var mentioned: [SharedFile] = []
+    /// Paths in the message that the user chose not to share.
+    private var unshared: Set<String> = []
+    /// What the model will be able to read once the message is sent.
+    var draftFiles: [SharedFile] { attached + mentioned.filter { file in !attached.contains { $0.path == file.path } } }
+    /// The last request needs an app that can do more than read.
+    @Published private(set) var needsFullApp = false
     /// How much taller the message box is than a single line.
     @Published var draftGrowth: CGFloat = 0
     @Published private(set) var messages: [Message] = []
@@ -71,6 +86,9 @@ final class Chat: ObservableObject {
     var canResume: Bool { !busy && resumable != nil && moving == nil }
     /// The user stopped the reply and T3 is ending it.
     @Published private(set) var stopping = false
+    /// What the model is doing besides thinking or writing, such as "Searching the web".
+    @Published private(set) var activity: String?
+    private var activityEnd: Task<Void, Never>?
     @Published private(set) var error: String?
     /// The app that is being given a chat.
     @Published private(set) var moving: Destination?
@@ -142,7 +160,7 @@ final class Chat: ObservableObject {
         guard !messages.isEmpty else { return nil }
         let lines = messages.map {
             KeptChat.Line(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
-                          stopped: $0.stopped ? true : nil)
+                          stopped: $0.stopped ? true : nil, files: $0.files.isEmpty ? nil : $0.files.map(\.saved))
         }
         return KeptChat(id: current, model: lastUsed?.model.id, effort: lastUsed?.effort?.id, lines: lines,
                         lastUsed: .now, fast: lastUsed?.fast)
@@ -388,6 +406,7 @@ final class Chat: ObservableObject {
         startOver()
         trim()
         draft = ""
+        attached = []
     }
 
     private func startOver() {
@@ -397,6 +416,7 @@ final class Chat: ObservableObject {
         messages = []
         lastUsed = nil
         error = nil
+        needsFullApp = false
     }
 
     /// Reopens an earlier chat. The one it replaces is already saved.
@@ -413,13 +433,15 @@ final class Chat: ObservableObject {
             ModelChoice(model: model, effort: model.efforts.first { $0.id == chat.effort }, fast: chat.fast == true)
         }
         error = nil
+        needsFullApp = false
         save()
     }
 
     private static func messages(in chat: KeptChat) -> [Message] {
         chat.lines.map {
             Message(text: $0.text, fromUser: $0.fromUser, change: $0.change, seconds: $0.seconds,
-                    stopped: $0.stopped == true, content: RichText($0.text, typed: $0.fromUser))
+                    stopped: $0.stopped == true, content: RichText($0.text, typed: $0.fromUser),
+                    files: ($0.files ?? []).map(SharedFile.init(saved:)))
         }
     }
 
@@ -561,14 +583,92 @@ final class Chat: ObservableObject {
         guard browsing, let app = app ?? destination, !browsesNewChat else { return }
         guard browsed != nil, browsed != current else { return move(to: app, saying: draft) }
         guard !busy, let chat = recent.first(where: { $0.id == browsed }) else { return }
-        move(chat.lines.map { .init(text: $0.text, fromUser: $0.fromUser) }, to: app, titled: chat.title, saying: nil) { [weak self] in
+        move(Self.lines(in: Self.messages(in: chat)), to: app, titled: chat.title, saying: nil) { [weak self] in
             if app.confirms { self?.delete(chat.id) } else { self?.closeSidebar() }
         }
     }
 
-    private static func lines(in messages: some Sequence<Message>) -> [Destination.Line] {
-        messages.map { .init(text: $0.text, fromUser: $0.fromUser) }
+    /// The chat as text. Pasted pictures aren't files, so only the session that has them can say where they are.
+    private static func lines(in messages: some Sequence<Message>, at place: (SharedFile) -> String? = \.path) -> [Destination.Line] {
+        messages.map { .init(text: $0.text + SharedFile.note($0.files, at: place), fromUser: $0.fromUser) }
     }
+
+    /// Hands the last request to an app that can do it. T3 Code is sent it again, and the others open the chat.
+    func continueInApp() {
+        guard !busy, let app = destination else { return }
+        guard app == .t3, let index = messages.lastIndex(where: \.fromUser) else { return move(to: app, saying: draft) }
+        let request = Self.lines(in: [messages[index]])[0].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unsent = draft, files = attached
+        move(Self.lines(in: messages[..<index]), to: app, titled: KeptChat.title(for: messages[0].text, files: messages[0].files),
+             saying: request) { [weak self] in
+            guard let self else { return }
+            kept.removeAll { $0.id == self.current }
+            reset()
+            draft = unsent
+            attached = files
+        }
+    }
+
+    // MARK: Sharing files
+
+    /// Adds files, folders or a picture to the message. Returns false if there is nothing to add.
+    @discardableResult func attach(from pasteboard: NSPasteboard) -> Bool {
+        guard moving == nil, !browsing else { return false }
+        let files = Self.files(on: pasteboard)
+        let picture = files.isEmpty ? Self.picture(on: pasteboard) : nil
+        guard !files.isEmpty || picture != nil else { return false }
+        closePicker()
+        if let picture { attached.append(SharedFile(picture: picture)) }
+        var refused: [String] = []
+        for file in files {
+            guard let path = FileAccess.canonical(file.path), !FileAccess.isSecret(path) else {
+                refused.append(file.lastPathComponent)
+                continue
+            }
+            if !attached.contains(where: { $0.path == path }) { attached.append(SharedFile(path: path)) }
+        }
+        if !refused.isEmpty {
+            error = "Quick Chat doesn’t open \(refused.formatted(.list(type: .or))), because it can hold passwords, keys or private app data."
+        }
+        focusMessage?()
+        return true
+    }
+
+    static func canAttach(from pasteboard: NSPasteboard) -> Bool {
+        pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || pasteboard.string(forType: .string) == nil && pasteboard.availableType(from: [.png, .tiff]) != nil
+    }
+
+    private static func files(on pasteboard: NSPasteboard) -> [URL] {
+        pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    private static func picture(on pasteboard: NSPasteboard) -> Data? {
+        // Copied text, such as from a spreadsheet, can come with a picture of itself.
+        guard pasteboard.string(forType: .string) == nil else { return nil }
+        return pasteboard.data(forType: .png)
+            ?? pasteboard.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+    }
+
+    func removeFile(_ file: SharedFile) {
+        attached.removeAll { $0.id == file.id || file.path != nil && $0.path == file.path }
+        if let path = file.path, mentioned.contains(where: { $0.path == path }) {
+            unshared.insert(path)
+            findMentions()
+        }
+    }
+
+    private func findMentions() {
+        let paths = draft.contains("/") || draft.contains("~") ? FileAccess.mentions(in: draft) : []
+        unshared.formIntersection(paths)
+        let wanted = paths.filter { !unshared.contains($0) }
+        guard wanted != mentioned.map(\.path) else { return }
+        // Those that stay keep their identity, so they don't flicker.
+        mentioned = wanted.map { path in mentioned.first { $0.path == path } ?? SharedFile(path: path) }
+    }
+
+    /// Everything shared in this chat so far, which the model can read until the chat closes.
+    private var sharedFiles: [SharedFile] { messages.flatMap(\.files) }
 
     private func move(to app: Destination, saying next: String) {
         guard !busy else { return }
@@ -579,7 +679,7 @@ final class Chat: ObservableObject {
             error = "There’s no chat to \(app.confirms ? "move to" : "continue in") \(app.name) yet."
             return
         }
-        move(Self.lines(in: messages), to: app, titled: KeptChat.title(for: messages.first?.text ?? next),
+        move(Self.lines(in: messages), to: app, titled: KeptChat.title(for: messages.first?.text ?? next, files: messages.first?.files ?? []),
              saying: next.isEmpty ? nil : next) { [weak self] in
             guard let self else { return }
             // It lives in the other app now, so it shouldn't also turn up in recent chats.
@@ -657,6 +757,18 @@ final class Chat: ObservableObject {
         }
     }
 
+    /// Shows what the model is doing. Reading a file takes no time, so each step stays up long enough to be read.
+    private func show(activity next: String?) {
+        activityEnd?.cancel()
+        if let next { return activity = next }
+        activityEnd = Task {
+            do {
+                try await Task.sleep(for: .seconds(1.2))
+                activity = nil
+            } catch {}
+        }
+    }
+
     /// Adds the text to the message as a Markdown quote, with room to reply under it.
     func quote(_ text: String) {
         let quoted = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -685,14 +797,16 @@ final class Chat: ObservableObject {
     /// reply was stopped, it resumes that reply.
     func send(other: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = draftFiles
         if busy {
-            guard !prompt.isEmpty, moving == nil else { return }
+            guard !prompt.isEmpty || !files.isEmpty, moving == nil else { return }
             draft = ""
-            return (followUp == .steer) != other ? steer(prompt) : queued.append(Queued(text: prompt))
+            attached = []
+            return (followUp == .steer) != other ? steer(prompt, files) : queued.append(Queued(text: prompt, files: files))
         }
-        if prompt.isEmpty, canResume, let resumable { return start("Continue where you left off.", resuming: resumable) }
-        guard !prompt.isEmpty else { return }
-        if let request = Destination.request(in: prompt) {
+        if prompt.isEmpty, files.isEmpty, canResume, let resumable { return start("Continue where you left off.", resuming: resumable) }
+        guard !prompt.isEmpty || !files.isEmpty else { return }
+        if attached.isEmpty, let request = Destination.request(in: prompt) {
             findApps()
             if let app = request.app ?? destination, apps.contains(app) {
                 // The request itself isn't part of the chat.
@@ -701,14 +815,15 @@ final class Chat: ObservableObject {
             }
         }
         draft = ""
-        start(prompt)
+        attached = []
+        start(prompt, files)
     }
 
     /// Sends a waiting message now: into the reply being written, or on its own once that has ended.
     func sendNow(_ id: Queued.ID) {
         guard let index = queued.firstIndex(where: { $0.id == id }), moving == nil else { return }
         let message = queued.remove(at: index)
-        busy ? steer(message.text) : start(message.text)
+        busy ? steer(message.text, message.files) : start(message.text, message.files)
     }
 
     func removeQueued(_ id: Queued.ID) {
@@ -716,19 +831,20 @@ final class Chat: ObservableObject {
     }
 
     /// Adds the message to the reply being written. When that can't be done, it waits its turn instead.
-    private func steer(_ text: String) {
-        guard let session, session.canSteer, !stopping else { return queued.append(Queued(text: text)) }
-        let message = Message(text: text, fromUser: true, content: RichText(text, typed: true), steered: true)
+    private func steer(_ text: String, _ files: [SharedFile]) {
+        guard let session, session.canSteer, !stopping else { return queued.append(Queued(text: text, files: files)) }
+        let message = Message(text: text, fromUser: true, content: RichText(text, typed: true), steered: true, files: files)
         messages.append(message)
         steers.append(message.id)
         save()
         Task {
             do {
-                try await session.steer(text, to: lastUsed ?? choice)
+                try session.share(sharedFiles)
+                try await session.steer(text + SharedFile.note(files, at: session.location), to: lastUsed ?? choice)
             } catch {
                 messages.removeAll { $0.id == message.id }
                 steers.removeAll { $0 == message.id }
-                queued.insert(Queued(text: text), at: 0)
+                queued.insert(Queued(text: text, files: files), at: 0)
             }
         }
     }
@@ -737,13 +853,14 @@ final class Chat: ObservableObject {
     private var steers: [Message.ID] = []
 
     /// Starts a reply. Resuming one continues the stopped reply instead of showing the prompt.
-    private func start(_ prompt: String, resuming stopped: String? = nil) {
+    private func start(_ prompt: String, _ files: [SharedFile] = [], resuming stopped: String? = nil) {
         let choice = choice
         let previous = lastUsed
         let started = Date()
         error = nil
+        needsFullApp = false
         resumable = nil
-        let asked = Message(text: prompt, fromUser: true, change: change(to: choice), content: RichText(prompt, typed: true))
+        let asked = Message(text: prompt, fromUser: true, change: change(to: choice), content: RichText(prompt, typed: true), files: files)
         if stopped == nil { messages.append(asked) }
         steers = [asked.id]
         lastUsed = choice
@@ -754,6 +871,8 @@ final class Chat: ObservableObject {
             defer {
                 busy = false
                 stopping = false
+                activityEnd?.cancel()
+                activity = nil
                 givingUp?.cancel()
                 save()
                 renewSession()
@@ -761,12 +880,17 @@ final class Chat: ObservableObject {
                 warmUp()
                 resetIfExpired()
                 // The next waiting message follows a reply that finished by itself.
-                if !stoppedNow, error == nil, !queued.isEmpty { start(queued.removeFirst().text) }
+                if !stoppedNow, error == nil, !queued.isEmpty {
+                    let next = queued.removeFirst()
+                    start(next.text, next.files)
+                }
             }
             do {
                 let active = try session ?? T3Session()
                 session = active
-                let earlier = active.hasMessages || stopped != nil ? [] : Self.lines(in: messages.dropLast())
+                let earlier = active.hasMessages || stopped != nil ? [] : Self.lines(in: messages.dropLast(), at: active.location)
+                try active.share(sharedFiles)
+                let message = prompt + SharedFile.note(files, at: active.location)
                 // One reply for the text before the first steered message, then one after each.
                 var replies: [Message.ID?] = []
                 @MainActor func update(_ parts: [String]) {
@@ -785,7 +909,8 @@ final class Chat: ObservableObject {
                         if let reply = replies[index] { show(text, in: reply) }
                     }
                 }
-                let result = try await active.send(KeptChat.prompt(prompt, after: earlier), to: choice, continuing: stopped) { parts in
+                let result = try await active.send(KeptChat.prompt(message, after: earlier), to: choice, continuing: stopped,
+                                                   onActivity: { self.show(activity: $0) }) { parts in
                     // The text stays as it was when the user stopped it.
                     if !self.stopping { update(parts) }
                 }
@@ -794,6 +919,10 @@ final class Chat: ObservableObject {
                 let seconds = Int(Date().timeIntervalSince(started).rounded())
                 await writing?.value
                 stoppedNow = stopping && result.status != "completed"
+                if result.needsFullApp, !stoppedNow {
+                    findApps()
+                    needsFullApp = true
+                }
                 if let index = messages.lastIndex(where: { replies.contains($0.id) }) {
                     messages[index].seconds = seconds
                     messages[index].stopped = stoppedNow
@@ -808,7 +937,11 @@ final class Chat: ObservableObject {
                 }
             } catch {
                 if !stopping { self.error = error.localizedDescription }
-                if stopped == nil { draft = prompt + (draft.isEmpty ? "" : "\n\n" + draft) }
+                if stopped == nil { 
+                    draft = prompt + (draft.isEmpty || prompt.isEmpty ? "" : "\n\n") + draft
+                    // Those the message names come back with its text.
+                    attached = files.filter { file in !mentioned.contains { $0.path == file.path } } + attached
+                }
                 // Nothing was sent, so the next try can start over with a new backend.
                 if !stopping, session?.hasMessages != true { close() }
                 messages.removeAll { $0.id == asked.id }

@@ -18,6 +18,8 @@ struct Composer: NSViewRepresentable {
     let onFocus: () -> Void
     let onSend: () -> Void
     let onTab: () -> Void
+    /// Offers files or a picture that was pasted or dropped. False leaves it to the text.
+    let onAttach: (NSPasteboard) -> Bool
     @Environment(\.isEnabled) private var isEnabled
 
     static let lineHeight: CGFloat = 22
@@ -45,6 +47,7 @@ struct Composer: NSViewRepresentable {
         guard let view = scroll.documentView as? ComposerView else { return }
         view.onFocus = onFocus
         view.onSend = onSend
+        view.onAttach = onAttach
         view.isEditable = isEnabled
         view.isSelectable = isEnabled
         if view.string != text { view.replaceAll(with: text) }
@@ -106,6 +109,7 @@ struct Composer: NSViewRepresentable {
 final class ComposerView: NSTextView {
     fileprivate var onFocus: (() -> Void)?
     fileprivate var onSend: (() -> Void)?
+    fileprivate var onAttach: ((NSPasteboard) -> Bool)?
     private var markup = Markup()
     private var revealed: [Int] = []
 
@@ -152,6 +156,42 @@ final class ComposerView: NSTextView {
         guard super.becomeFirstResponder() else { return false }
         onFocus?()
         return true
+    }
+
+    // MARK: Files
+
+    override func paste(_ sender: Any?) {
+        if Chat.canAttach(from: .general), onAttach?(.general) == true { return }
+        super.paste(sender)
+    }
+
+    /// Plain text boxes turn off Paste when only a picture was copied.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, Chat.canAttach(from: .general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// The panel takes files wherever they are dropped. The text would only add their paths.
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        Chat.canAttach(from: sender.draggingPasteboard) ? (isEditable ? .copy : []) : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        Chat.canAttach(from: sender.draggingPasteboard) ? (isEditable ? .copy : []) : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        Chat.canAttach(from: sender.draggingPasteboard) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Chat.canAttach(from: sender.draggingPasteboard) { return onAttach?(sender.draggingPasteboard) == true }
+        return super.performDragOperation(sender)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if let sender, Chat.canAttach(from: sender.draggingPasteboard) { return }
+        super.concludeDragOperation(sender)
     }
 
     fileprivate func height(for width: CGFloat) -> CGFloat {

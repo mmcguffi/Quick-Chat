@@ -1,6 +1,6 @@
 import Foundation
 
-/// A finished chat saved for reopening. Only its text is stored, so T3's workspace can still be cleared.
+/// A finished chat saved for reopening. Only its text and the paths of shared files are stored, so T3's workspace can still be cleared.
 struct KeptChat: Codable, Identifiable {
     struct Line: Codable {
         let text: String
@@ -8,6 +8,8 @@ struct KeptChat: Codable, Identifiable {
         let change: String?
         let seconds: Int?
         var stopped: Bool?
+        /// The paths of what was shared with it.
+        var files: [String]?
     }
 
     static let limit = 20
@@ -45,11 +47,11 @@ struct KeptChat: Codable, Identifiable {
     }
 
     var title: String {
-        Self.title(for: lines.first?.text ?? "")
+        Self.title(for: lines.first?.text ?? "", files: (lines.first?.files ?? []).map(SharedFile.init(saved:)))
     }
 
-    static func title(for text: String) -> String {
-        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    static func title(for text: String, files: [SharedFile] = []) -> String {
+        let words = (text.isEmpty ? files.map(\.name).joined(separator: ", ") : text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return words.count > 44 ? words.prefix(43) + "…" : words
     }
 

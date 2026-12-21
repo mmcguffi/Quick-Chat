@@ -10,11 +10,14 @@ final class T3Session {
         let run: String?
         /// The text before the first steered message, then the text after each one.
         let parts: [String]
+        /// The model asked for another app, or tried something that Quick Chat doesn't allow.
+        let needsFullApp: Bool
     }
 
     private let folder: ChatFolder
     private var workspace: URL { folder.workspace }
     private var base: URL { folder.t3 }
+    private var tools: ChatTools { ChatTools(folder: folder.url, workspace: workspace) }
     private var cli: T3CLI { T3CLI(folder: workspace, temporary: folder.url) }
     private lazy var server = T3Server(home: base, cli: cli)
     private var starting: Task<Void, Error>?
@@ -37,12 +40,18 @@ final class T3Session {
         try T3CLI.checkInstalled()
         folder = try ChatFolder.create(accounts: ModelCatalog.accounts())
         do {
-            try ModelCatalog.copySettings(to: base)
+            try tools.prepare()
         } catch {
             delete()
             throw error
         }
     }
+
+    /// Where the model finds something that was shared with it. Nil if it's gone.
+    func location(of file: SharedFile) -> String? { tools.location(of: file) }
+
+    /// Sets what the model can read, before the message that needs it is sent.
+    func share(_ files: [SharedFile]) throws { try tools.share(files) }
 
     /// Keeps the models this backend found, so new ones show up in the picker.
     func saveModels() { ModelCatalog.update(fromChat: base) }
@@ -96,9 +105,10 @@ final class T3Session {
         }
     }
 
-    /// Sends a message and follows the reply, passing on its text so far each time more arrives. Each message steered into it starts a new part of the text.
+    /// Sends a message and follows the reply, passing on its text so far each time more arrives, and what the
+    /// model is doing, such as "Searching the web", or nil once that is done. Each message steered into it starts a new part of the text.
     func send(_ prompt: String, to choice: ModelChoice, continuing stopped: String? = nil,
-              onText: @escaping ([String]) -> Void) async throws -> Reply {
+              onActivity: @escaping (String?) -> Void = { _ in }, onText: @escaping ([String]) -> Void) async throws -> Reply {
         stopRequested = false
         warmUp(choice)
         try await starting?.value
@@ -120,7 +130,7 @@ final class T3Session {
         // Stopped while the backend was starting, so nothing has been sent yet.
         guard !stopRequested else { throw CancellationError() }
         let message = T3Server.id()
-        turn = Turn(message: message, run: question, onText: onText)
+        turn = Turn(message: message, run: question, onText: onText, onActivity: onActivity)
         do {
             if question != nil {
                 // T3's CLI matches an answer to the question's options.
@@ -212,11 +222,16 @@ final class T3Session {
         /// Tells a wait for T3 apart from later ones.
         var wait = UUID()
         var error: String?
+        var needsFullApp = false
         var result: Reply?
         var finished: CheckedContinuation<Reply, Never>?
         let onText: ([String]) -> Void
+        let onActivity: (String?) -> Void
+        /// The tools in use, by T3's ID for each use.
+        var activities: [(id: String, label: String)] = []
 
-        init(message: String, run: String?, onText: @escaping ([String]) -> Void) {
+        init(message: String, run: String?, onText: @escaping ([String]) -> Void, onActivity: @escaping (String?) -> Void) {
+            self.onActivity = onActivity
             self.message = message
             self.run = run
             self.onText = onText
@@ -258,6 +273,17 @@ final class T3Session {
             guard let run = turn?.run, payload["runId"] as? String == run else { return }
             switch payload["type"] as? String {
             case "error": turn?.error = (payload["failure"] as? [String: Any])?["message"] as? String
+            case "web_search":
+                noteActivity(payload)
+            case "dynamic_tool":
+                noteActivity(payload)
+                if (payload["toolName"] as? String)?.hasSuffix(FileTools.handoff) == true { turn?.needsFullApp = true }
+            case "command_execution", "file_change":
+                // These tools are turned off, so an update to T3, Claude Code or Codex must have brought one back.
+                guard payload["status"] as? String == "completed" else { return }
+                turn?.error = "The model used a tool that Quick Chat turns off, so the reply was stopped. Quick Chat needs an update."
+                stop()
+                finish("failed")
             case "assistant_message":
                 // Codex's messages are only updated once they are whole. Until then, their text comes this way.
                 guard let id = payload["messageId"] as? String, let text = payload["text"] as? String else { return }
@@ -272,9 +298,55 @@ final class T3Session {
             }
         case "runtime-request.updated":
             guard payload["status"] as? String == "pending" else { return }
+            if let request = payload["id"] as? String, let kind = payload["kind"] as? String, Self.approvals.contains(kind) {
+                return decline(request)
+            }
             question = turn?.run
             finish("waiting")
         default: break
+        }
+    }
+
+    private func noteActivity(_ item: [String: Any]) {
+        guard let id = item["id"] as? String, let label = activity(item) else { return }
+        // Codex only says what it searched for once it is done.
+        turn?.onActivity(label)
+        turn?.activities.removeAll { $0.id == id }
+        if ["pending", "running"].contains(item["status"] as? String) { return turn?.activities.append((id, label)) ?? () }
+        turn?.onActivity(turn?.activities.last?.label)
+    }
+
+    /// What the model is doing with a tool.
+    private func activity(_ item: [String: Any]) -> String? {
+        func short(_ text: String) -> String { text.count > 42 ? text.prefix(41) + "…" : text }
+        if item["type"] as? String == "web_search" {
+            guard let words = (item["patterns"] as? [String])?.first(where: { !$0.isEmpty }) else { return "Searching the web" }
+            if words.hasPrefix("http"), let host = URL(string: words)?.host() {
+                return "Reading " + short(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+            }
+            return "Searching for “\(short(words))”"
+        }
+        // Claude Code and Codex each put the server's name before the tool's in their own way.
+        guard let tool = item["toolName"] as? String, tool.contains(FileTools.server) else { return nil }
+        let path = (item["input"] as? [String: Any])?["path"] as? String
+        // Pasted pictures are kept with the chat, under names that mean nothing to the user.
+        if path?.contains(folder.name) == true { return "Looking at the picture" }
+        let name = path.map { short(($0 as NSString).lastPathComponent) }
+        if tool.hasSuffix("read_file") { return "Reading " + (name ?? "a file") }
+        if tool.hasSuffix("list_folder") { return "Looking in " + (name ?? "a folder") }
+        return nil
+    }
+
+    /// What T3 asks the user to allow. Nothing in a chat needs it, so the answer is always no.
+    private static let approvals: Set = ["command", "file-read", "file-change", "mcp-elicitation", "permission"]
+
+    private func decline(_ request: String) {
+        turn?.needsFullApp = true
+        Task {
+            try? await connection?.call("dispatchCommand", [
+                "type": "runtime-request.respond", "commandId": T3Server.id(), "threadId": thread, "requestId": request,
+                "decision": "decline",
+            ])
         }
     }
 
@@ -337,7 +409,8 @@ final class T3Session {
 
     private func finish(_ status: String, error: String? = nil) {
         guard let turn, turn.result == nil else { return }
-        let result = Reply(status: status, reply: turn.text, error: error ?? turn.error, run: turn.run, parts: turn.parts)
+        let result = Reply(status: status, reply: turn.text, error: error ?? turn.error, run: turn.run, parts: turn.parts,
+                           needsFullApp: turn.needsFullApp)
         if let finished = turn.finished {
             self.turn = nil
             finished.resume(returning: result)
@@ -354,6 +427,7 @@ final class T3Session {
     }
 
     private func start() async throws {
+        try await ModelCatalog.copySettings(to: base, tools: tools)
         guard !closed else { throw CancellationError() }
         try await server.start { [folder] in
             // After an unexpected exit, the chat is deleted once it is closed.
@@ -379,7 +453,7 @@ final class T3Session {
         if let project {
             try await connection.call("launchThread", [
                 "commandId": T3Server.id(), "threadId": thread, "projectId": project, "title": "Quick Chat",
-                "modelSelection": selection, "runtimeMode": "full-access", "interactionMode": "default",
+                "modelSelection": selection, "runtimeMode": "approval-required", "interactionMode": "default",
                 "workspaceStrategy": ["type": "root"],
             ])
         }

@@ -26,6 +26,7 @@ final class T3Server {
         address = URL(string: "http://127.0.0.1:\(port)")!
         let process = cli.process(["serve", "--base-dir", home.path, "--bootstrap-fd", "0", cli.folder.path])
         process.environment?["T3CODE_HOME"] = home.path
+        process.environment?[ChatTools.overridingVariable] = nil
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         // Passed in privately, the way T3 Code's window signs in to its own server.
