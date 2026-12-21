@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainMenu.addItem(item)
         NSApp.mainMenu = mainMenu
 
+        chat.openSettings = { [weak self] in self?.openSettings() }
         chat.manageModels = { [weak self] in self?.manageModels() }
         settings.manageModels = { [weak self] in self?.manageModels() }
         settings.reviewProblems = { [weak self] in self?.showProblems() }
@@ -347,13 +348,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openSettings() {
-        // The sidebar of recent chats has settings of its own.
-        let page: SettingsPage? = chat.browsing ? .chats : nil
+        // The empty sidebar says to turn on keeping chats.
+        let page: SettingsPage? = chat.browsing && chat.keepCount == 0 ? .chats : nil
         hide()
         settings.open(page)
     }
 
-    @objc private func openShortcuts() {
+    private func openShortcuts() {
         hide()
         settings.open(.shortcuts)
     }
@@ -406,7 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The menu bar icon and a right-click on the panel show this menu.
+    /// The menu bar icon and a right-click on the panel show this menu. It only has actions: settings have a window.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
@@ -417,9 +418,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Open Quick Chat", #selector(openPanel), to: menu, shortcut: .toggle)
         add("New Chat", #selector(startNewChat), to: menu, shortcut: .newChat).isEnabled = !chat.busy
         if chat.busy, chat.moving == nil { add("Stop Reply", #selector(stopReply), to: menu, shortcut: .stop).isEnabled = !chat.stopping }
-        add("Choose Model…", #selector(chooseModel), to: menu, shortcut: .chooseModel)
-        add("Models and Accounts…", #selector(manageModels), to: menu)
-        add("Keyboard Shortcuts…", #selector(openShortcuts), to: menu, shortcut: .shortcuts)
         chat.findApps()
         if chat.browsing {
             for app in chat.apps {
@@ -438,26 +436,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             recent.addItem(.separator())
             add("Browse in Sidebar", #selector(browseChats), to: recent, shortcut: .browse)
-            add("Delete Recent Chats", #selector(deleteRecentChats), to: recent)
         }
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), to: menu, shortcut: .settings)
-        addChoices("When I Click Outside", #selector(setClickOutside(_:)), chosen: chat.hidesOnClickOutside ? 1 : 0, to: menu,
-                   SettingChoices.clickOutside)
-        addChoices("Start New Chat", #selector(setIdleTimeout(_:)), chosen: chat.idleMinutes, to: menu,
-                   SettingChoices.idle)
-        addChoices("Keep Recent Chats", #selector(setKeepCount(_:)), chosen: chat.keepCount, to: menu,
-                   SettingChoices.keepCount)
-        addChoices("Keep Each Chat For", #selector(setKeepHours(_:)), chosen: chat.keepHours, to: menu,
-                   SettingChoices.keepHours)
-        menu.items.last?.isEnabled = chat.keepCount > 0
-        addChoices("Return While Replying", #selector(setFollowUp(_:)), chosen: chat.followUp == .steer ? 0 : 1, to: menu,
-                   SettingChoices.followUp)
-        if let app = chat.destination {
-            addChoices(Shortcuts.shared.label(.moveChat).map { "\($0) Sends Chats To" } ?? "Move Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
-                       chat.apps.map { (Destination.allCases.firstIndex(of: $0)!, $0.name) })
-        }
-        menu.addItem(.separator())
         add("Quit Quick Chat", #selector(NSApplication.terminate(_:)), to: menu).target = NSApp
     }
 
@@ -475,18 +456,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         submenu.autoenablesItems = false
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
         return submenu
-    }
-
-    /// A submenu whose title shows the current choice, such as "Keep Recent Chats: None".
-    private func addChoices(_ title: String, _ action: Selector, chosen: Int, to menu: NSMenu,
-                            _ choices: [(value: Int, name: String)]) {
-        let current = choices.first { $0.value == chosen }?.name ?? String(chosen)
-        let submenu = addSubmenu("\(title): \(current)", to: menu)
-        for choice in choices {
-            let item = add(choice.name, action, to: submenu)
-            item.tag = choice.value
-            item.state = choice.value == chosen ? .on : .off
-        }
     }
 
     @objc private func openPanel() { show() }
@@ -516,11 +485,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func moveChat(_ sender: NSMenuItem) { chat.moveBrowsed(to: sender.representedObject as? Destination) }
 
-    @objc private func setUsualApp(_ sender: NSMenuItem) { chat.usualApp = Destination.allCases[sender.tag] }
-
     @objc private func stopReply() { chat.stop() }
 
-    @objc private func manageModels() {
+    private func manageModels() {
         hide()
         modelSettings.open()
     }
@@ -528,11 +495,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func startNewChat() {
         chat.reset()
         show()
-    }
-
-    @objc private func chooseModel() {
-        show()
-        if !chat.picking { chat.openPicker() }
     }
 
     private func toggleModelPicker() {
@@ -549,19 +511,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func browseChats() {
         show()
         if !chat.browsing { chat.openSidebar() }
-    }
-
-    @objc private func deleteRecentChats() { chat.deleteRecent() }
-
-    @objc private func setKeepCount(_ sender: NSMenuItem) { chat.keepCount = sender.tag }
-
-    @objc private func setKeepHours(_ sender: NSMenuItem) { chat.keepHours = sender.tag }
-    @objc private func setFollowUp(_ sender: NSMenuItem) { chat.followUp = sender.tag == 0 ? .steer : .queue }
-
-    @objc private func setClickOutside(_ sender: NSMenuItem) { chat.hidesOnClickOutside = sender.tag == 1 }
-
-    @objc private func setIdleTimeout(_ sender: NSMenuItem) {
-        chat.idleMinutes = sender.tag
     }
 
     private func hide() {

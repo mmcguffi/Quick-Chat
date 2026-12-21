@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The values each setting can have, shared by the Settings window and the menu.
+/// The values each setting can have.
 @MainActor
 enum SettingChoices {
     typealias Choice = (value: Int, name: String)

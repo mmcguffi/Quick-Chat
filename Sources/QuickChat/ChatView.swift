@@ -149,10 +149,13 @@ struct ChatView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium))
+            HStack(spacing: 0) {
+                Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 4)
-                CloseButton { chat.closeSidebar() }
+                HeaderButton(symbol: "gearshape", label: "Settings",
+                             hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
+                HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
+                             hint: "Close the sidebar\(shortcuts.hint(.browse))") { chat.closeSidebar() }
             }
             .padding(.leading, 18)
             .padding(.trailing, 8)
@@ -804,14 +807,17 @@ private struct FileChip: View {
     }
 }
 
-private struct CloseButton: View {
+/// An icon at the top of the sidebar.
+private struct HeaderButton: View {
+    let symbol: String
+    let label: String
+    let hint: String
     let action: () -> Void
-    @ObservedObject private var shortcuts = Shortcuts.shared
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "sidebar.left")
+            Image(systemName: symbol)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .frame(width: 30, height: 26)
@@ -820,8 +826,8 @@ private struct CloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .accessibilityLabel("Close Sidebar")
-        .help("Close the sidebar\(shortcuts.hint(.browse))")
+        .accessibilityLabel(label)
+        .help(hint)
     }
 }
 

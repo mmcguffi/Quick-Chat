@@ -173,6 +173,7 @@ final class Chat: ObservableObject {
     @Published private(set) var apps: [Destination] = []
     var destination: Destination? { apps.contains(usualApp) ? usualApp : apps.first }
     var manageModels: (() -> Void)?
+    var openSettings: (() -> Void)?
     /// The replies' text so far, and the task that brings it on screen.
     private var arrived: [Message.ID: String] = [:]
     private var writing: Task<Void, Never>?
