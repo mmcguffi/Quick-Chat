@@ -40,6 +40,8 @@ final class Chat: ObservableObject {
     @Published private(set) var column = PickerColumn.models
     /// The keyboard is on the model button instead of in the message box.
     @Published var onModelButton = false
+    /// The pointer is over the model button.
+    @Published var overModelButton = false
     /// Puts the cursor in the message box.
     var focusMessage: (() -> Void)?
     /// The provider being browsed. Nil shows favorites.
@@ -345,6 +347,8 @@ final class Chat: ObservableObject {
     func hide() {
         closePicker()
         onModelButton = false
+        // The button doesn't hear about the panel leaving the pointer.
+        overModelButton = false
         closeSidebar()
         hiddenAt = Date()
         scheduleReset()

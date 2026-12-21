@@ -27,6 +27,11 @@ struct ChatView: View {
     /// Return resumes the stopped reply while nothing is typed.
     private var resumes: Bool { !typed && chat.canResume }
 
+    /// Once a chat has started, the model button is just an icon until it is of interest.
+    private var namesModel: Bool {
+        chat.messages.isEmpty || chat.overModelButton || chat.onModelButton || chat.picking || chat.browsing
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             if chat.browsing {
@@ -401,18 +406,26 @@ struct ChatView: View {
                 Button { chat.picking ? chat.closePicker() : chat.openPicker() } label: {
                     HStack(spacing: 6) {
                         ProviderIcon(provider: chat.selected.provider, name: chat.selected.providerName, size: 13)
-                        Text(chat.selected.shortName).lineLimit(1)
-                        if let effort = chat.selectedEffort {
-                            Text(effort.label).foregroundStyle(.secondary)
+                        if namesModel {
+                            Text(chat.selected.shortName).lineLimit(1)
+                            if let effort = chat.selectedEffort {
+                                Text(effort.label).foregroundStyle(.secondary)
+                            }
                         }
+                        // Fast replies cost more, so this always shows.
                         if chat.isFast { Image(systemName: "bolt.fill").font(.system(size: 9)) }
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(chat.picking ? 180 : 0))
+                        if namesModel {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(chat.picking ? 180 : 0))
+                        }
                     }
+                    .fixedSize()
                 }
-                .buttonStyle(Pill(active: chat.picking, focused: chat.onModelButton))
+                .buttonStyle(Pill(active: chat.picking, focused: chat.onModelButton, compact: !namesModel))
+                .animation(.easeOut(duration: 0.14), value: namesModel)
+                .onHover { chat.overModelButton = $0 }
                 .accessibilityLabel("Model and thinking level")
                 .accessibilityValue([chat.selected.name, chat.selectedEffort?.label, chat.isFast ? "Fast" : nil].compactMap { $0 }.joined(separator: ", "))
                 .help("Choose model and thinking level (\(shortcuts.label(.chooseModel).map { "\($0), or " } ?? "")Tab then ↩)")
@@ -911,13 +924,16 @@ private extension View {
 private struct Pill: ButtonStyle {
     let active: Bool
     let focused: Bool
+    /// Narrow enough to be a circle around a 13-point icon.
+    let compact: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 11)
+            .padding(.horizontal, compact ? 6.5 : 11)
             .frame(height: 26)
             .background(Color.primary.opacity(configuration.isPressed || active || focused ? 0.18 : 0.10), in: Capsule())
+            .clipShape(Capsule())
             .overlay { if focused { RoundedRectangle(cornerRadius: 13, style: .circular).strokeBorder(Color.white.opacity(0.7), lineWidth: 1.5) } }
             .contentShape(Capsule())
     }
