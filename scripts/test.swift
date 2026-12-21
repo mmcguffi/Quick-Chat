@@ -6,7 +6,6 @@ import SwiftUI
 setvbuf(stdout, nil, _IOLBF, 0)
 let files = FileManager.default
 let support = URL.applicationSupportDirectory.appending(path: "scrap chat")
-let settings = ProcessInfo.processInfo.processName
 var failures = 0
 
 @MainActor func expect(_ what: String, _ passed: Bool, _ detail: Any = "") {
@@ -186,7 +185,6 @@ guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
     print("Run this with scripts/test.sh, which keeps it away from your own chats.")
     exit(2)
 }
-UserDefaults.standard.removePersistentDomain(forName: settings)
 NSApplication.shared.setActivationPolicy(.accessory)
 do {
     try checkKeptChats()
@@ -199,6 +197,5 @@ do {
 } catch {
     expect("the checks ran", false, error)
 }
-UserDefaults.standard.removePersistentDomain(forName: settings)
 print(failures == 0 ? "All passed." : "\(failures) failed.")
 exit(failures == 0 ? 0 : 1)
