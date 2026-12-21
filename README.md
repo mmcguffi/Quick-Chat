@@ -17,7 +17,11 @@ A small Mac panel for quick, temporary chats with Claude and Codex models. Press
 
 ## Install
 
-See [INSTALL.md](INSTALL.md). You need macOS 14, Swift 6, T3’s command-line tool and a Claude or Codex login.
+Point your agent to this page and it will install scrap chat for you:
+
+> Install scrap chat from https://github.com/mmcguffi/scrap-chat
+
+Or follow [INSTALL.md](INSTALL.md) yourself. You need macOS 14, Swift 6, T3’s command-line tool and a Claude or Codex login.
 
 ## Shortcuts
 
