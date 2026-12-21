@@ -21,7 +21,7 @@ cd Quick-Chat
 make open
 ```
 
-That installs to `/Applications`. Add `PREFIX="$HOME/Applications"` to install it for your account only.
+That installs `Quick Chat.app` to `/Applications`, replacing any app of that name, such as shuaibird’s Quick Chat. Add `PREFIX="$HOME/Applications"` to install it for your account only.
 
 ## Check that it works
 
