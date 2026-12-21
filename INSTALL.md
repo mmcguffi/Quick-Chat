@@ -35,4 +35,6 @@ To have it ready whenever you sign in, add scrap chat in **System Settings → G
 
 This app used to be called Quick Chat. If you have that version, quit it and delete `Quick Chat.app` once scrap chat is installed. Your chats, settings and shortcuts move over the first time scrap chat opens.
 
+Every change to `main` that passes its tests becomes the next [release](https://github.com/mmcguffi/scrap-chat/releases): 1, 2, 3 and so on. The version you have is at the bottom left of Settings.
+
 Run `git pull && make open` to update, or `make uninstall` to remove the app. Its recent chats, models and accounts stay in `~/Library/Application Support/scrap chat` until you delete that folder.

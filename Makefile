@@ -2,10 +2,15 @@
 PREFIX = /Applications
 INSTALLED = $(PREFIX)/scrap chat.app
 
-.PHONY: all install uninstall open icon clean quit
+.PHONY: all test install uninstall open icon clean quit
 
 all:
 	scripts/build.sh
+
+# Needs no account and leaves your own chats and settings alone.
+test:
+	scripts/check.sh
+	scripts/test.sh
 
 install: all quit
 	mkdir -p "$(PREFIX)"

@@ -1,0 +1,203 @@
+// See test.sh.
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let files = FileManager.default
+let support = URL.applicationSupportDirectory.appending(path: "scrap chat")
+var failures = 0
+
+@MainActor func expect(_ what: String, _ passed: Bool, _ detail: Any = "") {
+    print(passed ? "ok    " : "FAILED", what, passed ? "" : detail)
+    if !passed { failures += 1 }
+}
+/// Lets the app work until something is true.
+@MainActor func wait(_ seconds: Double = 5, until done: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    return done()
+}
+func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> KeptChat {
+    KeptChat(id: UUID(), model: nil, effort: nil,
+             lines: [.init(text: name, fromUser: true, change: nil, seconds: nil), .init(text: reply, fromUser: false, change: nil, seconds: 1)],
+             lastUsed: Date(timeIntervalSinceNow: -hoursAgo * 3_600), fast: nil)
+}
+
+// MARK: Chats
+
+@MainActor func checkKeptChats() throws {
+    KeptChat.save([made("One"), made("Two")])
+    let file = support.appending(path: "chats.json")
+    expect("chats are saved", KeptChat.load().map(\.title) == ["One", "Two"])
+    expect("only this account can read them", try files.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+    expect("they stay out of backups", try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    KeptChat.save([])
+    expect("keeping none removes the file", !files.fileExists(atPath: file.path))
+    expect("lengths of time", [1, 8, 24, 168].map(KeptChat.duration) == ["1 hour", "8 hours", "1 day", "7 days"])
+    expect("long titles are cut", KeptChat.title(for: String(repeating: "word ", count: 20)).count == 44)
+
+    // From when it was a number of days.
+    UserDefaults.standard.set(30, forKey: "keepDays")
+    expect("the older setting becomes hours", KeptChat.savedKeepHours() == 168 && UserDefaults.standard.object(forKey: "keepDays") == nil)
+    UserDefaults.standard.removeObject(forKey: "keepHours")
+}
+
+@MainActor func checkLimits() {
+    KeptChat.save([made("Recent", hoursAgo: 1), made("Old", hoursAgo: 30)])
+    UserDefaults.standard.set(5, forKey: "keepChats")
+    UserDefaults.standard.set(24, forKey: "keepHours")
+    let chat = Chat()
+    func titles() -> [String] { chat.browsable.map(\.title) }
+    expect("expired chats are gone at launch", titles() == ["Recent"] && KeptChat.load().count == 1, titles())
+    chat.deleteRecent()
+
+    for number in 1...6 { chat.reopen(made("Chat \(number)")); chat.reset() }
+    expect("five are kept", titles() == ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"], titles())
+    chat.reopen(chat.recent[2])
+    expect("the open chat is one of the five", titles() == ["Chat 4", "Chat 6", "Chat 5", "Chat 3", "Chat 2"], titles())
+    expect("on disk too", KeptChat.load().count == 5)
+    expect("Settings counts what a lower limit deletes", chat.losses(count: 3, hours: 24) == 2 && chat.losses(count: 5, hours: 24) == 0)
+    chat.reset()
+
+    chat.openSidebar()
+    chat.stepSidebar(1)
+    expect("the sidebar selects the next chat", chat.browsed == chat.recent[1].id)
+    chat.deleteBrowsed()
+    expect("and deletes it", titles() == ["Chat 4", "Chat 5", "Chat 3", "Chat 2"], titles())
+    expect("then selects the one after it", chat.browsed == chat.recent[1].id)
+    chat.openBrowsed()
+    expect("Return opens the selected chat", chat.messages.first?.text == "Chat 5" && !chat.browsing)
+    chat.reset()
+
+    // There is no T3 here, so this can't be sent.
+    let before = titles()
+    chat.draft = "Hello"
+    chat.send()
+    expect("sending ends without T3", wait(until: { !chat.busy }))
+    expect("and says how to get it", chat.error?.contains("t3.codes/install.sh") == true, chat.error ?? "no error")
+    expect("the message comes back", chat.draft == "Hello" && chat.messages.isEmpty)
+    chat.reset()
+    expect("and no chat was lost", titles() == before && KeptChat.load().count == before.count, titles())
+
+    chat.keepCount = 1
+    expect("a lower limit deletes the older ones", titles() == [before[0]], titles())
+    chat.keepCount = 0
+    expect("keeping none deletes them all", titles().isEmpty && KeptChat.load().isEmpty)
+}
+
+// MARK: Settings
+
+@MainActor func checkShortcuts() {
+    let shortcuts = Shortcuts()
+    let all = ShortcutAction.allCases.flatMap(\.defaults)
+    expect("no two commands share a shortcut", Set(all).count == all.count)
+    expect("every default is allowed", all.allSatisfy { shortcuts.problem(with: $0) == nil })
+    expect("Copy can't be taken", shortcuts.set(.newChat, at: 0, to: KeyCombo(kVK_ANSI_C, .command, "c")) != nil && !shortcuts.isCustom(.newChat))
+    expect("nor a plain letter", shortcuts.set(.newChat, at: 0, to: KeyCombo(kVK_ANSI_J, [], "j")) != nil && !shortcuts.isCustom(.newChat))
+    let note = shortcuts.set(.newChat, at: 0, to: KeyCombo(kVK_ANSI_K, .command, "k"))
+    expect("a shortcut moves between commands", note == "Taken from Choose Model." && shortcuts.keys(.chooseModel).isEmpty, note ?? "")
+    expect("and is remembered", Shortcuts().label(.newChat) == "⌘K")
+    shortcuts.reset(.chooseModel)
+    expect("resetting takes it back", shortcuts.label(.chooseModel) == "⌘K" && !shortcuts.keys(.newChat).contains(KeyCombo(kVK_ANSI_K, .command)))
+    shortcuts.resetAll()
+    expect("the defaults return", shortcuts.custom.isEmpty && Shortcuts().custom.isEmpty)
+    let choices = SettingChoices.idle.map(\.value)
+    expect("times are in order", choices.dropLast() == choices.dropLast().sorted()[...] && choices.last == 0, choices)
+}
+
+@MainActor func checkVersion() {
+    func text(_ version: String, _ commit: String? = nil) -> String {
+        AppVersion.describe(["CFBundleShortVersionString": version].merging(commit.map { [AppVersion.commitKey: $0] } ?? [:]) { $1 })
+    }
+    expect("a release", text("12") == "Version 12", text("12"))
+    expect("changes after one", text("12", "abc1234") == "Version 12 + changes (abc1234)", text("12", "abc1234"))
+    expect("no release yet", text("0") == "Development build" && AppVersion.describe([:]) == "Development build")
+}
+
+@MainActor func checkEarlierName() throws {
+    let old = support.deletingLastPathComponent().appending(path: "Old"), new = old.deletingLastPathComponent().appending(path: "New")
+    for folder in ["Old/Open Chats", "Old/T3", "Old/Moved Chats", "New/Open Chats", "New/T3"] {
+        try files.createDirectory(at: old.deletingLastPathComponent().appending(path: folder), withIntermediateDirectories: true)
+    }
+    for (path, text) in [("Old/chats.json", "old"), ("Old/T3/a", "old"), ("Old/Open Chats/b", "old"), ("New/T3/a", "new")] {
+        try Data(text.utf8).write(to: old.deletingLastPathComponent().appending(path: path))
+    }
+    EarlierName.moveFiles(from: old, to: new)
+    func read(_ path: String) -> String? { try? String(contentsOf: old.deletingLastPathComponent().appending(path: path), encoding: .utf8) }
+    expect("Quick Chat's chats move over", read("New/chats.json") == "old" && read("Old/chats.json") == nil)
+    expect("an empty folder doesn't stop them", read("New/Open Chats/b") == "old")
+    expect("nothing is replaced", read("New/T3/a") == "new" && read("Old/T3/a") == "old")
+    expect("moved chats stay", files.fileExists(atPath: old.appending(path: "Moved Chats").path))
+}
+
+// MARK: Panel
+
+@MainActor func checkPanel() throws {
+    let chat = Chat()
+    chat.reopen(made("Show me **code**", reply: "Here:\n\n```swift\nlet a = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- One\n- Two"))
+    let panel = ChatPanel(contentRect: NSRect(x: -6000, y: 300, width: 530, height: 420), styleMask: [.borderless, .nonactivatingPanel],
+                          backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let content = PanelContent(rootView: ChatView(chat: chat))
+    content.sizingOptions = []
+    panel.contentView = content
+    var closed = 0
+    let close = CloseButtonWindow(on: panel, hint: { "" }) { closed += 1; panel.orderOut(nil) }
+    panel.orderBack(nil)
+    close.attach()
+
+    func find<T: NSView>(_ type: T.Type, in view: NSView) -> [T] { (view as? T).map { [$0] } ?? view.subviews.flatMap { find(type, in: $0) } }
+    expect("the message box is there", wait { !find(ComposerView.self, in: content).isEmpty })
+    expect("and the reply", wait { find(MessageTextView.self, in: content).contains { $0.string.contains("let a = 1") } })
+    chat.draft = "Typed text"
+    expect("it shows the message being written", wait { find(ComposerView.self, in: content).first?.string == "Typed text" })
+
+    func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
+    expect("the close button is on the corner", close.isVisible && onCorner(), close.frame)
+    panel.setFrame(NSRect(x: -5000, y: 200, width: 730, height: 300), display: true)
+    expect("and follows the panel", onCorner(), close.frame)
+    expect("without taking the keyboard", !close.canBecomeKey)
+    find(NSButton.self, in: close.contentView!).first?.performClick(nil)
+    expect("a click hides both", closed == 1 && !panel.isVisible && !close.isVisible)
+    expect("and keeps the chat", chat.messages.count == 2 && chat.draft == "Typed text")
+}
+
+@MainActor func checkSettingsWindow() {
+    let chat = Chat(), window = Settings(chat: chat).create()
+    window.setFrameOrigin(NSPoint(x: -7000, y: 100))
+    window.orderBack(nil)
+    // Its background is a dark gray, so text and switches are what is bright.
+    let content = window.contentView!
+    func drawn() -> Bool {
+        guard let image = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return false }
+        content.cacheDisplay(in: content.bounds, to: image)
+        return stride(from: 0, to: image.pixelsWide, by: 2).contains { x in
+            stride(from: 0, to: image.pixelsHigh, by: 2).contains { (image.colorAt(x: x, y: $0)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) > 0.7 }
+        }
+    }
+    expect("the Settings window opens and draws", wait { window.isVisible && drawn() })
+    window.close()
+}
+
+guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
+      support.resolvingSymlinksInPath().path.hasPrefix(URL(filePath: home).resolvingSymlinksInPath().path + "/") else {
+    print("Run this with scripts/test.sh, which keeps it away from your own chats.")
+    exit(2)
+}
+// An interrupted run can leave some.
+UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+NSApplication.shared.setActivationPolicy(.accessory)
+do {
+    try checkKeptChats()
+    checkLimits()
+    checkShortcuts()
+    checkVersion()
+    try checkEarlierName()
+    try checkPanel()
+    checkSettingsWindow()
+} catch {
+    expect("the checks ran", false, error)
+}
+print(failures == 0 ? "All passed." : "\(failures) failed.")
+exit(failures == 0 ? 0 : 1)
