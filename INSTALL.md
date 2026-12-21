@@ -4,7 +4,7 @@ You need a Mac with macOS 14 or later and:
 
 - **Swift 6**, from Xcode or the Xcode Command Line Tools (`xcode-select --install`).
 - **T3’s command-line tool.** If you have the T3 Code app, open it once and it sets this up. Otherwise run `curl -fsSL https://t3.codes/install.sh | sh`.
-- **A signed-in provider**, such as Claude or Codex. You can also sign in later from **Models and Accounts…** in Quick Chat.
+- **A signed-in provider**, such as Claude or Codex. You can also sign in later from **Models and Accounts** in Quick Chat’s Settings (**⌘,**).
 
 To check the first two:
 

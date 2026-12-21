@@ -1,6 +1,8 @@
 # Quick Chat
 
-A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine. It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Misspelled words are underlined as you type, except in code, but nothing is corrected for you. Drag to highlight any part of a message, across lists, code and tables, then press **⌘C** to copy it or click **Quote** to reply to just that part.
+A small native macOS panel for temporary chats, powered by [T3 Code](https://github.com/pingdotgg/t3code)’s engine and inspired by the original [Quick Chat](https://github.com/shuaibird/Quick-Chat) for ChatGPT. [Credits and differences](#credits-and-differences) explains how the three compare.
+
+It runs without a Dock icon. Use **⇧⌘Space** to open or hide it, **Esc** to hide it, and **⌘N** to start a fresh chat. Long messages wrap, and **⇧Return** adds a line. Misspelled words are underlined as you type, except in code, but nothing is corrected for you. Drag to highlight any part of a message, across lists, code and tables, then press **⌘C** to copy it or click **Quote** to reply to just that part.
 
 While a reply is being written, the send button turns into a red stop button. Click it or press **⌘.** to end the reply and keep what has arrived. With nothing typed, **Return** or the ▶ button then resumes it.
 
@@ -61,10 +63,32 @@ Quick Chat deletes the chat’s workspace and T3’s database, along with the se
 
 Backups made while a chat was open can still include it, and the model provider keeps what its own policy says. Recent chats, if you keep any, stay until they expire.
 
+## Credits and differences
+
+This project builds on the work of two others:
+
+- **[Quick Chat](https://github.com/shuaibird/Quick-Chat) by shuaibird and its contributors** is where this began, as a fork. The name and the idea come from there: a small floating panel, one shortcut away in any app, for a quick question. The code has since been rewritten and none of theirs remains, but this app wouldn’t exist without it.
+- **[T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools** does the hard part. Its engine runs every chat here and connects to Claude and Codex, and its Providers page manages models and accounts. Much of how this app looks and works follows T3 Code too, including steering and queuing, the message box, the Markdown styles, Settings, and the Claude and Codex icons.
+
+| | This Quick Chat | The original Quick Chat | T3 Code |
+| --- | --- | --- | --- |
+| **Made for** | Quick, temporary questions | Quick ChatGPT chats | Coding with agents |
+| **What it is** | A native Mac panel running T3’s engine | A Mac panel showing chatgpt.com | A full app for your computer or phone |
+| **Models** | Claude and Codex models | What ChatGPT offers | Claude Code, Codex and more |
+| **You need** | T3’s command-line tool and a Claude or Codex login | A ChatGPT account | A login for each provider you use |
+| **Your chats** | Deleted when they end, unless you choose to keep recent ones for up to 7 days | Saved in your ChatGPT history | Saved as threads |
+| **What it can do** | Search the web and read what you share | What ChatGPT’s website can, including voice and images | Edit files, run commands and work in your projects |
+
+Choose the original for ChatGPT itself, with your history and voice. Choose T3 Code for real work on files and projects. This one is for questions you don’t need to keep, and a chat that outgrows it can [move to T3 Code](#keep-a-chat-in-another-app).
+
+Both Quick Chats install as `Quick Chat.app`, so keep them in different folders if you want both.
+
+This is a separate project. It isn’t made or endorsed by the people behind the original Quick Chat or T3 Code.
+
 ## Install
 
 See [INSTALL.md](INSTALL.md).
 
 ## License
 
-[MIT](LICENSE). Quick Chat is a separate project from T3 Code and isn’t made by its team. [THIRD-PARTY.md](THIRD-PARTY.md) covers what it borrows.
+[MIT](LICENSE), like the original Quick Chat and T3 Code. [THIRD-PARTY.md](THIRD-PARTY.md) has the notice for what is borrowed from T3 Code.
