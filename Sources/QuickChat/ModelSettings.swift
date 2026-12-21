@@ -150,7 +150,7 @@ final class ModelSettings: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
 }
 
 /// Quick Chat has no File menu to provide ⌘W.
-private final class SettingsWindow: NSWindow {
+final class SettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            event.charactersIgnoringModifiers == "w" {

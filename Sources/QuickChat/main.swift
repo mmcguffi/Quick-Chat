@@ -6,17 +6,9 @@ import SwiftUI
 @MainActor
 final class ChatPanel: NSPanel {
     var cancel: (() -> Void)?
-    var hidePanel: (() -> Void)?
-    var chooseModel: (() -> Void)?
-    var toggleFast: (() -> Void)?
-    var stopReply: (() -> Void)?
-    /// True for ⌘⇧Return, which steers or queues the other way from Return.
-    var sendMessage: ((Bool) -> Void)?
+    /// Runs a command whose shortcut was pressed. False lets the keys through.
+    var perform: ((_ action: ShortcutAction, _ isRepeat: Bool) -> Bool)?
     var navigate: ((_ key: Int, _ shift: Bool, _ isRepeat: Bool) -> Bool)?
-    var showSettings: (() -> Void)?
-    var newChat: (() -> Void)?
-    var moveChat: (() -> Void)?
-    var deleteChat: ((_ isRepeat: Bool) -> Bool)?
     /// Runs before any other key reaches what has the keyboard.
     var typing: (() -> Void)?
     var focusMoved: (() -> Void)?
@@ -33,48 +25,13 @@ final class ChatPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            let key = event.charactersIgnoringModifiers?.lowercased()
             if event.keyCode == kVK_Escape && modifiers.isEmpty {
                 cancel?()
                 return
             }
-            if key == "w" && modifiers == .command {
-                hidePanel?()
-                return
-            }
-            if key == "k" && modifiers == .command {
-                chooseModel?()
-                return
-            }
-            if key == "f" && modifiers == .command {
-                if !event.isARepeat { toggleFast?() }
-                return
-            }
-            if key == "." && modifiers == .command {
-                stopReply?()
-                return
-            }
-            if [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)),
-               modifiers == .command || modifiers == [.command, .shift] {
-                if !event.isARepeat { sendMessage?(modifiers.contains(.shift)) }
-                return
-            }
+            if let action = Shortcuts.shared.action(for: event), perform?(action, event.isARepeat) == true { return }
             if modifiers.isSubset(of: .shift),
                navigate?(Int(event.keyCode), modifiers == .shift, event.isARepeat) == true { return }
-            if key == "," && modifiers == .command {
-                showSettings?()
-                return
-            }
-            if key == "t" && modifiers == .command {
-                if !event.isARepeat { moveChat?() }
-                return
-            }
-            if event.keyCode == kVK_Delete && modifiers == .command,
-               deleteChat?(event.isARepeat) == true { return }
-            if key == "n" && (modifiers == .command || modifiers == [.command, .shift]) {
-                newChat?()
-                return
-            }
             typing?()
         }
         super.sendEvent(event)
@@ -98,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let compactHeight: CGFloat = 92
     private let chat = Chat()
     private let modelSettings = ModelSettings()
+    private let shortcutSettings = ShortcutSettings()
     private let menu = NSMenu(title: "Quick Chat")
     private var statusItem: NSStatusItem?
     private var panel: ChatPanel?
@@ -111,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var growth: CGFloat = 0
     /// How far the panel moved left for the sidebar. Less than its width near the screen's edge.
     private var sidebarShift: CGFloat = 0
-    private var hotkey: EventHotKeyRef?
+    private var hotkeys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
     private var terminationSignal: DispatchSourceSignal?
 
@@ -161,14 +119,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return noErr
         }, 1, &spec, context, &handler)
-        let status = RegisterEventHotKey(UInt32(kVK_Space), UInt32(cmdKey | shiftKey),
-                                         EventHotKeyID(signature: 0x51434854, id: 1),
-                                         GetApplicationEventTarget(), 0, &hotkey)
+        Shortcuts.shared.onChange = { [weak self] in self?.registerHotkeys() }
+        let failed = registerHotkeys()
         show()
-        if eventStatus != noErr || status != noErr {
+        if eventStatus != noErr || !failed.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Couldn’t register ⇧⌘Space"
-            alert.informativeText = "Free that shortcut in the other app and relaunch Quick Chat."
+            alert.messageText = "Couldn’t register \(failed.isEmpty ? "the shortcut" : failed.joined(separator: " or "))"
+            alert.informativeText = "Free it in the other app, or choose another in Keyboard Shortcuts (⌘/)."
             if let panel { alert.beginSheetModal(for: panel) }
         }
     }
@@ -187,8 +144,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .terminateLater
     }
 
+    /// Sets up the shortcuts that open Quick Chat from any app, and returns those another app has.
+    @discardableResult
+    private func registerHotkeys() -> [String] {
+        for hotkey in hotkeys { UnregisterEventHotKey(hotkey) }
+        hotkeys = []
+        // Typing a new shortcut must reach the window instead.
+        guard !Shortcuts.shared.recording else { return [] }
+        var failed: [String] = []
+        for (index, combo) in Shortcuts.shared.keys(.toggle).enumerated() {
+            var hotkey: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(combo.code), combo.carbonModifiers,
+                                             EventHotKeyID(signature: 0x51434854, id: UInt32(index + 1)),
+                                             GetApplicationEventTarget(), 0, &hotkey)
+            if status == noErr, let hotkey { hotkeys.append(hotkey) } else { failed.append(combo.label) }
+        }
+        Shortcuts.shared.problem = failed.isEmpty ? nil
+            : "Another app is using \(failed.joined(separator: " and ")), so it can’t open Quick Chat."
+        return failed
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        if let hotkey { UnregisterEventHotKey(hotkey) }
+        for hotkey in hotkeys { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
     }
 
@@ -223,34 +200,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // Hiding also closes the sidebar.
                 if self.chat.picking { self.chat.closePicker() } else { self.hide() }
             }
-            window.chooseModel = { [weak self] in self?.toggleModelPicker() }
-            window.toggleFast = { [weak self] in
-                // The model button is out of use beside the sidebar.
-                if let chat = self?.chat, !chat.browsing { chat.toggleFast() }
-            }
-            window.stopReply = { [weak self] in self?.chat.stop() }
-            window.sendMessage = { [weak self] other in
-                if let chat = self?.chat, !chat.browsing, !chat.picking { chat.send(other: other) }
-            }
+            window.perform = { [weak self] action, isRepeat in self?.perform(action, isRepeat: isRepeat) ?? false }
             window.navigate = { [weak self] key, shift, isRepeat in
                 guard let chat = self?.chat else { return false }
                 if chat.browsing {
                     switch key {
-                    // Holding the keys that opened it must not close it again.
-                    case kVK_Tab: if !isRepeat { shift ? chat.closeSidebar() : chat.stepSidebar(1) }
+                    // Holding the keys that opened it must not run through the list.
+                    case kVK_Tab: if !isRepeat { chat.stepSidebar(shift ? -1 : 1) }
                     case kVK_DownArrow: chat.stepSidebar(1)
                     case kVK_UpArrow: chat.stepSidebar(-1)
                     case kVK_Return, kVK_ANSI_KeypadEnter: chat.openBrowsed()
                     default: break
                     }
                     // Nothing can be typed until a chat is open.
-                    return true
-                }
-                if key == kVK_Tab && shift {
-                    if !isRepeat {
-                        if chat.onModelButton { self?.leaveModelButton() }
-                        chat.openSidebar()
-                    }
                     return true
                 }
                 if !chat.picking, !shift {
@@ -288,17 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 return true
             }
-            window.hidePanel = { [weak self] in self?.hide() }
-            window.showSettings = { [weak self] in self?.showSettingsMenu() }
-            window.newChat = { [weak self] in self?.chat.reset() }
-            window.moveChat = { [weak self] in self?.chat.moveBrowsed() }
             chat.onMoved = { [weak self] in self?.hide() }
-            window.deleteChat = { [weak self] isRepeat in
-                guard let chat = self?.chat, chat.browsing else { return false }
-                // Holding the keys must not run through the whole list.
-                if !isRepeat { chat.deleteBrowsed() }
-                return true
-            }
             window.typing = { [weak self] in
                 // Typing carries on with the message.
                 if self?.chat.onModelButton == true { self?.leaveModelButton() }
@@ -344,6 +296,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.hide()
             }
         }
+    }
+
+    /// What each shortcut does in the panel. Most ignore a held key, so it acts once.
+    private func perform(_ action: ShortcutAction, isRepeat: Bool) -> Bool {
+        switch action {
+        case .toggle: return false
+        case .newChat: chat.reset()
+        case .hide: hide()
+        case .chooseModel: toggleModelPicker()
+        // The model button is out of use beside the sidebar.
+        case .toggleFast: if !isRepeat, !chat.browsing { chat.toggleFast() }
+        case .stop: chat.stop()
+        case .send, .sendOther: if !isRepeat, !chat.browsing, !chat.picking { chat.send(other: action == .sendOther) }
+        case .browse:
+            // Holding the keys that opened it must not close it again.
+            guard !isRepeat else { return true }
+            if chat.browsing { chat.closeSidebar() } else {
+                if chat.onModelButton { leaveModelButton() }
+                chat.openSidebar()
+            }
+        case .moveChat: if !isRepeat { chat.moveBrowsed() }
+        case .deleteChat:
+            // Outside the sidebar, the keys edit the message.
+            guard chat.browsing else { return false }
+            // Holding the keys must not run through the whole list.
+            if !isRepeat { chat.deleteBrowsed() }
+        case .settings: showSettingsMenu()
+        case .shortcuts: if !isRepeat { openShortcuts() }
+        }
+        return true
+    }
+
+    @objc private func openShortcuts() {
+        hide()
+        shortcutSettings.open()
     }
 
     private func leaveModelButton() {
@@ -408,16 +395,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Deletion Problem…", #selector(showProblems), to: menu)
             menu.addItem(.separator())
         }
-        add("Open Quick Chat", #selector(openPanel), to: menu, key: " ", [.command, .shift])
-        add("New Chat", #selector(startNewChat), to: menu, key: "n").isEnabled = !chat.busy
-        if chat.busy, chat.moving == nil { add("Stop Reply", #selector(stopReply), to: menu, key: ".").isEnabled = !chat.stopping }
-        add("Choose Model…", #selector(chooseModel), to: menu, key: "k")
+        add("Open Quick Chat", #selector(openPanel), to: menu, shortcut: .toggle)
+        add("New Chat", #selector(startNewChat), to: menu, shortcut: .newChat).isEnabled = !chat.busy
+        if chat.busy, chat.moving == nil { add("Stop Reply", #selector(stopReply), to: menu, shortcut: .stop).isEnabled = !chat.stopping }
+        add("Choose Model…", #selector(chooseModel), to: menu, shortcut: .chooseModel)
         add("Models and Accounts…", #selector(manageModels), to: menu)
+        add("Keyboard Shortcuts…", #selector(openShortcuts), to: menu, shortcut: .shortcuts)
         chat.findApps()
         if chat.browsing {
             for app in chat.apps {
                 let usual = app == chat.destination
-                let item = add(app.action, #selector(moveChat(_:)), to: menu, key: usual ? "t" : "")
+                let item = add(app.action, #selector(moveChat(_:)), to: menu, shortcut: usual ? .moveChat : nil)
                 item.representedObject = app
                 item.isEnabled = !chat.busy && chat.browsed != nil && !chat.browsesNewChat
             }
@@ -430,13 +418,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.isEnabled = !chat.busy
             }
             recent.addItem(.separator())
-            add("Browse in Sidebar", #selector(browseChats), to: recent, key: "\t", .shift)
+            add("Browse in Sidebar", #selector(browseChats), to: recent, shortcut: .browse)
             add("Delete Recent Chats", #selector(deleteRecentChats), to: recent)
         }
         menu.addItem(.separator())
         addChoices("Start New Chat", #selector(setIdleTimeout(_:)), chosen: chat.idleMinutes, to: menu,
                    [(1, "1 Minute"), (5, "5 Minutes"), (15, "15 Minutes"), (30, "30 Minutes"), (60, "1 Hour"),
-                    (120, "2 Hours")].map { ($0, "After \($1) Hidden") } + [(0, "Only When I Press ⌘N")])
+                    (120, "2 Hours")].map { ($0, "After \($1) Hidden") }
+                       + [(0, Shortcuts.shared.label(.newChat).map { "Only When I Press \($0)" } ?? "Only When I Choose New Chat")])
         addChoices("Keep Recent Chats", #selector(setKeepCount(_:)), chosen: chat.keepCount, to: menu,
                    [(0, "None"), (1, "Last Chat")]
                        + [2, 3, 5, 10, KeptChat.limit].map { ($0, "Last \($0) Chats") })
@@ -446,7 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addChoices("Return While Replying", #selector(setFollowUp(_:)), chosen: chat.followUp == .steer ? 0 : 1, to: menu,
                    [(0, "Steers the Reply"), (1, "Queues the Message")])
         if let app = chat.destination {
-            addChoices("⌘T Sends Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
+            addChoices(Shortcuts.shared.label(.moveChat).map { "\($0) Sends Chats To" } ?? "Move Chats To", #selector(setUsualApp(_:)), chosen: Destination.allCases.firstIndex(of: app)!, to: menu,
                        chat.apps.map { (Destination.allCases.firstIndex(of: $0)!, $0.name) })
         }
         menu.addItem(.separator())
@@ -454,10 +443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult
-    private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "",
-                     _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
-        item.keyEquivalentModifierMask = modifiers
+    private func add(_ title: String, _ action: Selector, to menu: NSMenu, shortcut: ShortcutAction? = nil) -> NSMenuItem {
+        let combo = shortcut.flatMap { Shortcuts.shared.keys($0).first { $0.menuKey != nil } }
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: combo?.menuKey ?? "")
+        item.keyEquivalentModifierMask = combo?.flags ?? []
         item.target = self
         return item
     }

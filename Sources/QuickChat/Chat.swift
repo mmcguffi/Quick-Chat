@@ -228,7 +228,9 @@ final class Chat: ObservableObject {
     private func warnAboutProblems() {
         guard messages.isEmpty, !busy else { return }
         error = ChatFolder.problems().isEmpty ? nil
-            : "An earlier chat may not be fully deleted. Press ⌘, and choose Deletion Problem for details."
+            : "An earlier chat may not be fully deleted. "
+                + (Shortcuts.shared.label(.settings).map { "Press \($0) and choose" } ?? "Open the settings menu and choose")
+                + " Deletion Problem for details."
     }
 
     private func loadModels() {

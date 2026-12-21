@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ChatView: View {
     @ObservedObject var chat: Chat
+    /// Hints show the user's own shortcuts.
+    @ObservedObject private var shortcuts = Shortcuts.shared
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
@@ -163,12 +165,12 @@ struct ChatView: View {
                 // New Chat has no use for these. They stay in place, so nothing moves when it is selected.
                 VStack(spacing: 0) {
                     if let app = chat.destination {
-                        sidebarAction(app.action, keys: "⌘T") { chat.moveBrowsed() }
-                            .help("\(app.action) to keep this chat (⌘T). Right-click for other apps.")
+                        sidebarAction(app.action, keys: shortcuts.label(.moveChat) ?? "") { chat.moveBrowsed() }
+                            .help("\(app.action) to keep this chat\(shortcuts.hint(.moveChat)). Right-click for other apps.")
                             .disabled(chat.busy)
                     }
-                    sidebarAction("Delete Chat", keys: "⌘⌫") { chat.deleteBrowsed() }
-                        .help("Delete the selected chat permanently (⌘⌫)")
+                    sidebarAction("Delete Chat", keys: shortcuts.label(.deleteChat) ?? "") { chat.deleteBrowsed() }
+                        .help("Delete the selected chat permanently\(shortcuts.hint(.deleteChat))")
                         .disabled(chat.busy && chat.browsesOpenChat)
                 }
                 .padding(.vertical, 5)
@@ -200,7 +202,10 @@ struct ChatView: View {
 
     private var movingHint: String { chat.moving?.progress ?? "" }
     private var keepingHint: String {
-        if chat.keepCount == 0 { return "Press ⌘, to turn on Keep Recent Chats." }
+        if chat.keepCount == 0 {
+            return shortcuts.label(.settings).map { "Press \($0) to turn on Keep Recent Chats." }
+                ?? "Turn on Keep Recent Chats in the settings menu."
+        }
         if chat.browsable.isEmpty { return "Your chats appear here." }
         return "Keeping your last \(chat.keepCount == 1 ? "chat" : "\(chat.keepCount) chats") for "
             + KeptChat.duration(hours: chat.keepHours) + "."
@@ -378,9 +383,10 @@ struct ChatView: View {
                     if chat.picking, !searching { chat.closePicker() }
                 }
             }, onSend: { chat.send() }, onTab: { chat.onModelButton = true })
-                .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying. Press ⇧Tab to go back." : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
+                .placeholder(aside ? (chat.moving != nil ? movingHint + "…" : chat.busy ? "Still replying." + (shortcuts.label(.browse).map { " Press \($0) to go back." } ?? "") : chat.browsesNewChat ? "Press Return to start a new chat…" : "Press Return to open this chat…")
                                  : chat.browsesOpenChat ? "Press Return to keep chatting…"
-                                 : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply… ⌘⇧↩ queues instead" : "Queue a follow-up… ⌘⇧↩ steers instead")
+                                 : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
+                                                                                            : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
                                  : chat.canResume ? "Press Return to resume, or write something new…"
                                  : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
                              shown: chat.draft.isEmpty)
@@ -409,7 +415,7 @@ struct ChatView: View {
                 .buttonStyle(Pill(active: chat.picking, focused: chat.onModelButton))
                 .accessibilityLabel("Model and thinking level")
                 .accessibilityValue([chat.selected.name, chat.selectedEffort?.label, chat.isFast ? "Fast" : nil].compactMap { $0 }.joined(separator: ", "))
-                .help("Choose model and thinking level (⌘K, or Tab then ↩)")
+                .help("Choose model and thinking level (\(shortcuts.label(.chooseModel).map { "\($0), or " } ?? "")Tab then ↩)")
 
                 Spacer(minLength: 0)
                 if chat.busy && chat.moving == nil && typed {
@@ -423,8 +429,8 @@ struct ChatView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(chat.followUp == .steer ? "Steer" : "Queue")
-                    .help(chat.followUp == .steer ? "Add this to the reply being written (↩). ⌘⇧↩ queues it instead."
-                                                  : "Send this once the reply is done (↩). ⌘⇧↩ steers the reply with it instead.")
+                    .help(chat.followUp == .steer ? "Add this to the reply being written (↩)." + (shortcuts.label(.sendOther).map { " \($0) queues it instead." } ?? "")
+                                                  : "Send this once the reply is done (↩)." + (shortcuts.label(.sendOther).map { " \($0) steers the reply with it instead." } ?? ""))
                 }
                 if chat.busy && chat.moving == nil {
                     Button { chat.stop() } label: {
@@ -438,7 +444,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(chat.stopping ? "Stopping" : "Stop")
-                    .help(chat.stopping ? "Stopping…" : "Stop this reply (⌘.)")
+                    .help(chat.stopping ? "Stopping…" : "Stop this reply\(shortcuts.hint(.stop))")
                     .disabled(chat.stopping)
                 } else {
                     Button {
@@ -635,7 +641,7 @@ struct ChatView: View {
                 if chat.isFast {
                     Checkmark()
                 } else {
-                    Text("⌘F").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(shortcuts.label(.toggleFast) ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             .modifier(PickerRow(highlighted: chat.isFast, active: false))
@@ -645,7 +651,7 @@ struct ChatView: View {
         .accessibilityAddTraits(chat.isFast ? .isSelected : [])
         .help("Quicker replies from \(chat.selected.name). "
               + (chat.selected.provider.hasPrefix("claude") ? "They are paid from your usage credits, not your Claude plan."
-                                                            : "They use up your plan sooner.") + " (⌘F)")
+                                                            : "They use up your plan sooner.") + shortcuts.hint(.toggleFast))
     }
 
     private var effortRows: some View {
@@ -690,6 +696,7 @@ struct ChatView: View {
 
 private struct CloseButton: View {
     let action: () -> Void
+    @ObservedObject private var shortcuts = Shortcuts.shared
     @State private var hovered = false
 
     var body: some View {
@@ -704,20 +711,21 @@ private struct CloseButton: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .accessibilityLabel("Close Sidebar")
-        .help("Close the sidebar (⇧Tab)")
+        .help("Close the sidebar\(shortcuts.hint(.browse))")
     }
 }
 
 private struct NewChatRow: View {
     let highlighted: Bool
     let open: () -> Void
+    @ObservedObject private var shortcuts = Shortcuts.shared
 
     var body: some View {
         Button(action: open) {
             HStack {
                 Text("New Chat").font(.system(size: 13))
                 Spacer(minLength: 4)
-                Text("⌘N").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(shortcuts.label(.newChat) ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .modifier(PickerRow(highlighted: highlighted, active: true, radius: Glass.radius - 8))
         }
