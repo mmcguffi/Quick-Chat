@@ -10,7 +10,7 @@ final class T3Session {
         let run: String?
         /// The text before the first steered message, then the text after each one.
         let parts: [String]
-        /// The model asked for another app, or tried something that Quick Chat doesn't allow.
+        /// The model asked for another app, or tried something that scrap chat doesn't allow.
         let needsFullApp: Bool
     }
 
@@ -281,7 +281,7 @@ final class T3Session {
             case "command_execution", "file_change":
                 // These tools are turned off, so an update to T3, Claude Code or Codex must have brought one back.
                 guard payload["status"] as? String == "completed" else { return }
-                turn?.error = "The model used a tool that Quick Chat turns off, so the reply was stopped. Quick Chat needs an update."
+                turn?.error = "The model used a tool that scrap chat turns off, so the reply was stopped. scrap chat needs an update."
                 stop()
                 finish("failed")
             case "assistant_message":
@@ -435,7 +435,7 @@ final class T3Session {
         }
         let project = T3Server.id()
         try await server.post("api/projects/mutate", [
-            "type": "project.create", "commandId": T3Server.id(), "projectId": project, "title": "Quick Chat",
+            "type": "project.create", "commandId": T3Server.id(), "projectId": project, "title": "scrap chat",
             "workspaceRoot": workspace.path,
         ])
         try await connect(creatingIn: project)
@@ -448,11 +448,11 @@ final class T3Session {
             throw CancellationError()
         }
         connection.onEvent = { [weak self] in self?.follow($0, $1) }
-        connection.onClose = { [weak self] in self?.finish("failed", error: "Quick Chat lost its connection to T3.") }
+        connection.onClose = { [weak self] in self?.finish("failed", error: "scrap chat lost its connection to T3.") }
         self.connection = connection
         if let project {
             try await connection.call("launchThread", [
-                "commandId": T3Server.id(), "threadId": thread, "projectId": project, "title": "Quick Chat",
+                "commandId": T3Server.id(), "threadId": thread, "projectId": project, "title": "scrap chat",
                 "modelSelection": selection, "runtimeMode": "approval-required", "interactionMode": "default",
                 "workspaceStrategy": ["type": "root"],
             ])

@@ -1,10 +1,10 @@
-# Installing Quick Chat
+# Installing scrap chat
 
 You need a Mac with macOS 14 or later and:
 
 - **Swift 6**, from Xcode or the Xcode Command Line Tools (`xcode-select --install`).
 - **T3’s command-line tool.** If you have the T3 Code app, open it once and it sets this up. Otherwise run `curl -fsSL https://t3.codes/install.sh | sh`.
-- **A signed-in provider**, such as Claude or Codex. You can also sign in later from **Models and Accounts** in Quick Chat’s Settings (**⌘,**).
+- **A signed-in provider**, such as Claude or Codex. You can also sign in later from **Models and Accounts** in scrap chat’s Settings (**⌘,**).
 
 To check the first two:
 
@@ -16,12 +16,12 @@ swift --version
 Then build, install and open it:
 
 ```sh
-git clone https://github.com/mmcguffi/Quick-Chat.git
-cd Quick-Chat
+git clone https://github.com/mmcguffi/scrap-chat.git
+cd scrap-chat
 make open
 ```
 
-That installs `Quick Chat.app` to `/Applications`, replacing any app of that name, such as shuaibird’s Quick Chat. Add `PREFIX="$HOME/Applications"` to install it for your account only.
+That installs `scrap chat.app` to `/Applications`. Add `PREFIX="$HOME/Applications"` to install it for your account only.
 
 ## Check that it works
 
@@ -29,8 +29,10 @@ That installs `Quick Chat.app` to `/Applications`, replacing any app of that nam
 2. Press **⌘K** and pick a model. Type a short message and press **Return**. A reply should appear within a few seconds.
 3. Press **⌘N**. The chat is gone and the panel is empty.
 
-To have it ready whenever you sign in, add Quick Chat in **System Settings → General → Login Items**.
+To have it ready whenever you sign in, add scrap chat in **System Settings → General → Login Items**.
 
 ## Update or remove
 
-Run `git pull && make open` to update, or `make uninstall` to remove the app. Its recent chats, models and accounts stay in `~/Library/Application Support/Quick Chat` until you delete that folder.
+This app used to be called Quick Chat. If you have that version, quit it and delete `Quick Chat.app` once scrap chat is installed. Your chats, settings and shortcuts move over the first time scrap chat opens.
+
+Run `git pull && make open` to update, or `make uninstall` to remove the app. Its recent chats, models and accounts stay in `~/Library/Application Support/scrap chat` until you delete that folder.

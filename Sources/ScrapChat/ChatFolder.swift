@@ -1,6 +1,6 @@
 import Foundation
 
-/// An account whose saved sessions Quick Chat knows how to delete.
+/// An account whose saved sessions scrap chat knows how to delete.
 struct Account: Codable, Hashable, Sendable {
     /// T3's names for the tools. Models of any other tool aren't offered, as it could keep copies of a chat.
     static let tools = ["claudeAgent": "Claude Code", "codex": "Codex"]
@@ -33,9 +33,9 @@ struct ChatFolder: Sendable {
         var problems: [String] = []
     }
 
-    static let problemsChanged = Notification.Name("QuickChatProblemsChanged")
+    static let problemsChanged = Notification.Name("ScrapChatProblemsChanged")
     private static let run = UUID()
-    private static let records = URL.applicationSupportDirectory.appending(path: "Quick Chat/Open Chats")
+    private static let records = URL.applicationSupportDirectory.appending(path: "scrap chat/Open Chats")
     /// Deletes one chat at a time.
     private static let queue = DispatchQueue(label: "Deleting chats", qos: .utility)
     private static var files: FileManager { .default }
@@ -47,7 +47,7 @@ struct ChatFolder: Sendable {
     private var file: URL { Self.records.appending(path: name + ".json") }
 
     static func create(accounts: Set<Account>) throws -> ChatFolder {
-        let folder = ChatFolder(name: "quick-chat-" + UUID().uuidString)
+        let folder = ChatFolder(name: "scrap-chat-" + UUID().uuidString)
         try files.createDirectory(at: records, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try folder.save(Record(process: getpid(), run: run, started: .now, accounts: accounts))
         try files.createDirectory(at: folder.url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -95,12 +95,12 @@ struct ChatFolder: Sendable {
     static func leftovers() -> [ChatFolder] {
         all().filter { folder in
             guard let record = folder.record else { return false }
-            return !record.problems.isEmpty || record.run != run && !isQuickChat(record.process)
+            return !record.problems.isEmpty || record.run != run && !isScrapChat(record.process)
         }
     }
 
-    /// Another copy of Quick Chat could be using the chat. After a restart, its number can belong to any program.
-    private static func isQuickChat(_ process: pid_t) -> Bool {
+    /// Another copy of scrap chat could be using the chat. After a restart, its number can belong to any program.
+    private static func isScrapChat(_ process: pid_t) -> Bool {
         guard process != getpid() else { return false }
         var path = [UInt8](repeating: 0, count: 4096)
         let length = Int(proc_pidpath(process, &path, UInt32(path.count)))

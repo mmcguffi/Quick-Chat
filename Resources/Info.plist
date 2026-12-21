@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Quick Chat</string>
+	<string>scrap chat</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.mmcguffi.quick-chat</string>
+	<string>io.github.mmcguffi.scrap-chat</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>CFBundleExecutable</key>
-	<string>QuickChat</string>
+	<string>ScrapChat</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleIconFile</key>
@@ -21,14 +21,14 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<string>scrap chat reads the files you share with a chat. It never changes them.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<string>scrap chat reads the files you share with a chat. It never changes them.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<string>scrap chat reads the files you share with a chat. It never changes them.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<string>scrap chat reads the files you share with a chat. It never changes them.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Quick Chat reads the files you share with a chat. It never changes them.</string>
+	<string>scrap chat reads the files you share with a chat. It never changes them.</string>
 </dict>
 </plist>

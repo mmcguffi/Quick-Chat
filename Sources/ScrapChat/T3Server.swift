@@ -71,7 +71,7 @@ final class T3Server {
             }
             try await Task.sleep(for: .milliseconds(25))
         }
-        throw T3CLI.Failure("Quick Chat couldn’t start its local T3 backend. Try again.")
+        throw T3CLI.Failure("scrap chat couldn’t start its local T3 backend. Try again.")
     }
 
     @discardableResult
@@ -84,14 +84,14 @@ final class T3Server {
         request.httpBody = try body.map { try JSONSerialization.data(withJSONObject: $0) }
         let (data, response) = try await URLSession.local.data(for: request)
         guard let status = (response as? HTTPURLResponse)?.statusCode, 200..<300 ~= status else {
-            throw T3CLI.Failure(Self.field("message", in: data) ?? "Quick Chat’s local T3 backend refused a request.")
+            throw T3CLI.Failure(Self.field("message", in: data) ?? "scrap chat’s local T3 backend refused a request.")
         }
         return data
     }
 
     func connect() async throws -> T3Connection {
         guard let ticket = Self.field("ticket", in: try await post("api/auth/websocket-ticket")) else {
-            throw T3CLI.Failure("Quick Chat couldn’t connect to its local T3 backend. Try again.")
+            throw T3CLI.Failure("scrap chat couldn’t connect to its local T3 backend. Try again.")
         }
         return T3Connection(server: address, ticket: ticket)
     }
@@ -106,7 +106,7 @@ final class T3Server {
         let (_, response) = try await URLSession.local.data(for: request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               let headers = response.allHeaderFields as? [String: String] else {
-            throw T3CLI.Failure("Quick Chat couldn’t open T3’s settings. Try again.")
+            throw T3CLI.Failure("scrap chat couldn’t open T3’s settings. Try again.")
         }
         return HTTPCookie.cookies(withResponseHeaderFields: headers, for: address)
     }

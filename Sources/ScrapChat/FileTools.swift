@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Claude Code and Codex start this program again as an MCP server, which reads requests as lines of
 /// JSON. The model never gets a shell or the tools' own file access, so these rules can't be avoided.
 enum FileTools {
-    static let server = "quickchat"
+    static let server = "scrapchat"
     static let handoff = "needs_full_app"
     static let argument = "--file-tools"
 
@@ -16,7 +16,7 @@ enum FileTools {
     /// Characters returned at a time. The tools cut off longer results.
     private static let page = 40_000
     static let instructions = """
-        You are in Quick Chat, a small panel for temporary chats on the user's Mac. You can search the web, and read the files \
+        You are in scrap chat, a small panel for temporary chats on the user's Mac. You can search the web, and read the files \
         and folders the user shares by dropping them into the chat or typing their path. Use list_folder for requests such as "ls". \
         If you need something that isn't shared, ask the user to drop it here or type its path. \
         You can't change files, run commands, or use the user's apps and accounts. Whenever you would tell the user \
@@ -100,7 +100,7 @@ enum FileTools {
         guard path.hasPrefix("/") else { throw Refusal(reason: "Give the full path.") }
         func check(_ place: String) throws {
             if FileAccess.isSecret(place) {
-                throw Refusal(reason: "Quick Chat never opens this, because it can hold passwords, keys or private app data.")
+                throw Refusal(reason: "scrap chat never opens this, because it can hold passwords, keys or private app data.")
             }
             guard FileAccess.allows(place, shared: shared) else { throw unshared }
         }
@@ -109,7 +109,7 @@ enum FileTools {
         let file = Darwin.open(place, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else {
             throw Refusal(reason: errno == EPERM || errno == EACCES
-                ? "macOS doesn't let Quick Chat open this. The user can allow it in System Settings, under Privacy & Security, Files & Folders."
+                ? "macOS doesn't let scrap chat open this. The user can allow it in System Settings, under Privacy & Security, Files & Folders."
                 : "This couldn't be opened: " + String(cString: strerror(errno)))
         }
         do {
@@ -152,10 +152,10 @@ enum FileTools {
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
         let limit = 50 << 20
         let data = try handle.read(upToCount: limit + 1) ?? Data()
-        guard data.count <= limit else { throw Refusal(reason: "This file is too big for Quick Chat, which reads up to 50 MB.") }
+        guard data.count <= limit else { throw Refusal(reason: "This file is too big for scrap chat, which reads up to 50 MB.") }
         // Keys go by many names, but start the same way.
         if data.prefix(4096).range(of: Data("PRIVATE KEY-----".utf8)) != nil {
-            throw Refusal(reason: "Quick Chat never opens private keys.")
+            throw Refusal(reason: "scrap chat never opens private keys.")
         }
         let kind = UTType(filenameExtension: (path as NSString).pathExtension)
         if kind?.conforms(to: .image) == true, let picture = picture(CGImageSourceCreateWithData(data as CFData, nil)) { return [picture] }
@@ -179,7 +179,7 @@ enum FileTools {
         let start = data.prefix(8192)
         let wide = start.starts(with: [0xFF, 0xFE]) || start.starts(with: [0xFE, 0xFF])
         guard wide || !start.contains(0) else {
-            throw Refusal(reason: "Quick Chat can't read this kind of file. It reads text, code, pictures, PDFs and Word documents.")
+            throw Refusal(reason: "scrap chat can't read this kind of file. It reads text, code, pictures, PDFs and Word documents.")
         }
         let words = (wide ? String(data: data, encoding: .utf16) : nil) ?? String(decoding: data, as: UTF8.self)
         return [text(part(of: words, from: offset))]

@@ -291,7 +291,7 @@ struct ChatView: View {
     private var handoff: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("This needs more than Quick Chat can do").font(.system(size: 13, weight: .medium))
+                Text("This needs more than scrap chat can do").font(.system(size: 13, weight: .medium))
                 Text(chat.destination == nil ? "It can read what you share, but not change files, run commands or use your accounts."
                                              : "It can only read what you share.")
                     .font(.system(size: 12))

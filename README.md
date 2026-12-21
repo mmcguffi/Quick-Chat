@@ -1,9 +1,9 @@
-# Quick Chat
+# scrap chat
 
 A small Mac panel for quick, temporary chats with Claude and Codex models. Press **⇧⌘Space** anywhere, ask, and get back to what you were doing.
 
 <p align="center">
-  <img src="docs/chat.png" width="620" alt="A Quick Chat panel floating over the desktop, with a question about git and its answer">
+  <img src="docs/chat.png" width="620" alt="A scrap chat panel floating over the desktop, with a question about git and its answer">
 </p>
 
 - **Temporary:** a chat and its local files are deleted when it ends. You can choose to keep recent ones for up to 7 days.
@@ -34,7 +34,7 @@ See [INSTALL.md](INSTALL.md). You need macOS 14, Swift 6, T3’s command-line to
 
 ## Privacy
 
-When a chat ends, Quick Chat deletes its workspace and the sessions Claude Code and Codex saved for it, checks that they are gone, and tells you if anything is left. It never touches your other chats. Backups may still include a chat, and the model provider keeps what its own policy says.
+When a chat ends, scrap chat deletes its workspace and the sessions Claude Code and Codex saved for it, checks that they are gone, and tells you if anything is left. It never touches your other chats. Backups may still include a chat, and the model provider keeps what its own policy says.
 
 ## Credits
 

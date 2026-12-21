@@ -1,6 +1,6 @@
 # Where `make install` puts the app. For only your account: make install PREFIX="$HOME/Applications"
 PREFIX = /Applications
-INSTALLED = $(PREFIX)/Quick Chat.app
+INSTALLED = $(PREFIX)/scrap chat.app
 
 .PHONY: all install uninstall open icon clean quit
 
@@ -10,7 +10,7 @@ all:
 install: all quit
 	mkdir -p "$(PREFIX)"
 	rm -rf "$(INSTALLED)"
-	cp -R "build/Quick Chat.app" "$(INSTALLED)"
+	cp -R "build/scrap chat.app" "$(INSTALLED)"
 
 open: install
 	open "$(INSTALLED)"
@@ -18,10 +18,10 @@ open: install
 uninstall: quit
 	rm -rf "$(INSTALLED)"
 
-# Asks a running Quick Chat to quit and waits until its backend has been cleaned up.
+# Asks a running scrap chat to quit and waits until its backend has been cleaned up.
 quit:
-	@killall QuickChat 2>/dev/null || true
-	@while killall -0 QuickChat 2>/dev/null; do sleep 0.1; done
+	@killall ScrapChat 2>/dev/null || true
+	@while killall -0 ScrapChat 2>/dev/null; do sleep 0.1; done
 
 icon:
 	rm -rf build/AppIcon.iconset

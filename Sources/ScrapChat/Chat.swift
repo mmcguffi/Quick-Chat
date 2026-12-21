@@ -629,7 +629,7 @@ final class Chat: ObservableObject {
             if !attached.contains(where: { $0.path == path }) { attached.append(SharedFile(path: path)) }
         }
         if !refused.isEmpty {
-            error = "Quick Chat doesn’t open \(refused.formatted(.list(type: .or))), because it can hold passwords, keys or private app data."
+            error = "scrap chat doesn’t open \(refused.formatted(.list(type: .or))), because it can hold passwords, keys or private app data."
         }
         focusMessage?()
         return true

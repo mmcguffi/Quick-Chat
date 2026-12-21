@@ -8,7 +8,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let files = FileManager.default
 // In the home folder, as some rules are about it.
-let root = files.homeDirectoryForCurrentUser.appending(path: "quick-chat-check-" + UUID().uuidString)
+let root = files.homeDirectoryForCurrentUser.appending(path: "scrap-chat-check-" + UUID().uuidString)
 let shared = root.appending(path: "Shared folder")
 let other = root.appending(path: "other")
 var failures = 0

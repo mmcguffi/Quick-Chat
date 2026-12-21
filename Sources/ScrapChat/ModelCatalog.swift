@@ -60,7 +60,7 @@ struct ModelChoice: Hashable {
     }
 }
 
-/// Quick Chat's own providers and models, kept in the same format T3 uses.
+/// scrap chat's own providers and models, kept in the same format T3 uses.
 enum ModelCatalog {
     private struct Provider: Decodable {
         struct Auth: Decodable { let status: String? }
@@ -112,7 +112,7 @@ enum ModelCatalog {
         let favorites: [Favorite]?
     }
 
-    private static let home = URL.applicationSupportDirectory.appending(path: "Quick Chat/T3")
+    private static let home = URL.applicationSupportDirectory.appending(path: "scrap chat/T3")
     private static let settings = home.appending(path: "userdata/settings.json")
     private static let caches = home.appending(path: "caches")
 
@@ -182,7 +182,7 @@ enum ModelCatalog {
     }
 
     /// Gives a chat's backend the same providers, and the keys saved for them. Those that could keep copies
-    /// of a chat are turned off, and the others get only Quick Chat's own tools.
+    /// of a chat are turned off, and the others get only scrap chat's own tools.
     static func copySettings(to backend: URL, tools: ChatTools) async throws {
         let userdata = backend.appending(path: "userdata")
         try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
@@ -239,7 +239,7 @@ enum ModelCatalog {
             .sorted { $0.displayName < $1.displayName }
     }
 
-    /// Providers that are set up but not offered, as Quick Chat can't delete what they save.
+    /// Providers that are set up but not offered, as scrap chat can't delete what they save.
     static func unsupported() -> [String] { usable().filter { Account.tools[$0.tool] == nil }.map(\.displayName) }
 
     private static func reported(in folder: URL) -> [(file: URL, provider: Provider)] {

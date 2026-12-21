@@ -18,7 +18,7 @@ enum Destination: String, CaseIterable {
         }
     }
 
-    /// T3 Code confirms that it has the chat, so it can leave Quick Chat. The others only confirm the link to it.
+    /// T3 Code confirms that it has the chat, so it can leave scrap chat. The others only confirm the link to it.
     var confirms: Bool { self == .t3 }
     var action: String { confirms ? "Move to \(name)" : "Continue in \(name)" }
     var progress: String { confirms ? "Moving to \(name)" : "Opening \(name)" }
@@ -125,7 +125,7 @@ enum Destination: String, CaseIterable {
 
     /// These apps tie every chat to a folder, which has to stay.
     private static func folder() throws -> URL {
-        let folder = URL.applicationSupportDirectory.appending(path: "Quick Chat/Moved Chats")
+        let folder = URL.applicationSupportDirectory.appending(path: "scrap chat/Moved Chats")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         return folder.resolvingSymlinksInPath()
@@ -142,7 +142,7 @@ enum SessionFile {
             ["type": type, "timestamp": stamp(start, place), "payload": payload]
         }
         var records = [record("session_meta", [
-            "id": id, "timestamp": stamp(start), "cwd": folder.path, "originator": "Quick Chat", "cli_version": "0.179.0",
+            "id": id, "timestamp": stamp(start), "cwd": folder.path, "originator": "scrap chat", "cli_version": "0.179.0",
             "source": "vscode", "model_provider": "openai",
         ])]
         for (place, line) in lines.enumerated() {

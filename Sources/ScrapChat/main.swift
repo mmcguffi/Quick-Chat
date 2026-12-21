@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let chat = Chat()
     private let modelSettings = ModelSettings()
     private lazy var settings = Settings(chat: chat)
-    private let menu = NSMenu(title: "Quick Chat")
+    private let menu = NSMenu(title: "scrap chat")
     private var statusItem: NSStatusItem?
     private var panel: ChatPanel?
     private var layoutObserver: AnyCancellable?
@@ -120,8 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // This is only a fallback, so ⌘-dragging the icon somewhere else is remembered.
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position Item-0": 0])
         let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        icon.button?.image = NSImage(systemSymbolName: "ellipsis.bubble", accessibilityDescription: "Quick Chat")
-        icon.button?.toolTip = "Quick Chat"
+        icon.button?.image = NSImage(systemSymbolName: "ellipsis.bubble", accessibilityDescription: "scrap chat")
+        icon.button?.toolTip = "scrap chat"
         icon.menu = menu
         statusItem = icon
 
@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return .terminateLater
     }
 
-    /// Sets up the shortcuts that open Quick Chat from any app, and returns those another app has.
+    /// Sets up the shortcuts that open scrap chat from any app, and returns those another app has.
     @discardableResult
     private func registerHotkeys() -> [String] {
         for hotkey in hotkeys { UnregisterEventHotKey(hotkey) }
@@ -175,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if status == noErr, let hotkey { hotkeys.append(hotkey) } else { failed.append(combo.label) }
         }
         Shortcuts.shared.problem = failed.isEmpty ? nil
-            : "Another app is using \(failed.joined(separator: " and ")), so it can’t open Quick Chat."
+            : "Another app is using \(failed.joined(separator: " and ")), so it can’t open scrap chat."
         return failed
     }
 
@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let window = ChatPanel(contentRect: NSRect(x: 0, y: 0, width: 530, height: compactHeight),
                                    styleMask: [.borderless, .resizable, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
-            window.title = "Quick Chat"
+            window.title = "scrap chat"
             // Always dark, like a private browser window, so it never looks like a regular chat.
             window.appearance = NSAppearance(named: .darkAqua)
             window.isOpaque = false
@@ -415,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Deletion Problem…", #selector(showProblems), to: menu)
             menu.addItem(.separator())
         }
-        add("Open Quick Chat", #selector(openPanel), to: menu, shortcut: .toggle)
+        add("Open scrap chat", #selector(openPanel), to: menu, shortcut: .toggle)
         add("New Chat", #selector(startNewChat), to: menu, shortcut: .newChat).isEnabled = !chat.busy
         if chat.busy, chat.moving == nil { add("Stop Reply", #selector(stopReply), to: menu, shortcut: .stop).isEnabled = !chat.stopping }
         chat.findApps()
@@ -439,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), to: menu, shortcut: .settings)
-        add("Quit Quick Chat", #selector(NSApplication.terminate(_:)), to: menu).target = NSApp
+        add("Quit scrap chat", #selector(NSApplication.terminate(_:)), to: menu).target = NSApp
     }
 
     @discardableResult
@@ -528,6 +528,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == FileTools.argum
     FileTools.serve(sharedList: CommandLine.arguments[2])
 }
 
+EarlierName.moveIn()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

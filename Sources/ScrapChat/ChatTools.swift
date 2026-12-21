@@ -13,7 +13,7 @@ struct ChatTools: Sendable {
     let folder: URL
     /// The folder inside it that Claude Code and Codex work in.
     let workspace: URL
-    private var helper: URL { folder.appending(path: "quick-chat-files") }
+    private var helper: URL { folder.appending(path: "scrap-chat-files") }
     private var sharedList: URL { folder.appending(path: "shared.json") }
     private var servers: URL { folder.appending(path: "tools.json") }
     private var pictures: URL { folder.appending(path: "pictures") }
@@ -38,7 +38,7 @@ struct ChatTools: Sendable {
 
     func prepare() throws {
         guard let program = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
-        // A link has a name of its own, so quitting "QuickChat" leaves it to the chat. It also has no spaces.
+        // A link has a name of its own, so quitting "ScrapChat" leaves it to the chat. It also has no spaces.
         try FileManager.default.createSymbolicLink(at: helper, withDestinationURL: program)
         try JSONSerialization.data(withJSONObject: ["mcpServers": [FileTools.server: ["command": helper.path, "args": arguments]]])
             .write(to: servers)

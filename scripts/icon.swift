@@ -1,4 +1,4 @@
-// Draws the app icon: the Quick Chat panel, with its cursor and send button.
+// Draws the app icon: the scrap chat panel, with its cursor and send button.
 // `make icon` runs this and packs the pictures into Resources/AppIcon.icns.
 import AppKit
 import SwiftUI

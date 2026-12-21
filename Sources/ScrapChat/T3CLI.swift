@@ -32,7 +32,7 @@ struct T3CLI {
     static func checkInstalled() throws {
         guard executable != nil else {
             throw Failure("""
-                Quick Chat needs T3’s command-line tool. Run this in Terminal, then try again:
+                scrap chat needs T3’s command-line tool. Run this in Terminal, then try again:
                 curl -fsSL https://t3.codes/install.sh | sh
                 """)
         }

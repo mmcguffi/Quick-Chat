@@ -38,7 +38,7 @@ struct ShortcutsView: View {
                     shortcuts.resetAll()
                 }
                 .disabled(shortcuts.custom.isEmpty)
-                .help("Go back to the shortcuts Quick Chat started with")
+                .help("Go back to the shortcuts scrap chat started with")
             }
             .padding(16)
             Divider()

@@ -2,9 +2,9 @@ import AppKit
 
 extension NSAttributedString.Key {
     /// What to put on the clipboard in place of this text, such as "- " for a bullet.
-    static let copied = NSAttributedString.Key("QuickChatCopied")
+    static let copied = NSAttributedString.Key("ScrapChatCopied")
     /// Code within a sentence, which gets a rounded background.
-    static let codeSpan = NSAttributedString.Key("QuickChatCodeSpan")
+    static let codeSpan = NSAttributedString.Key("ScrapChatCodeSpan")
 }
 
 /// Something drawn behind a range of text.

@@ -33,13 +33,13 @@ final class T3Connection {
         socket.cancel(with: .goingAway, reason: nil)
         let waiting = calls.values
         calls = [:]
-        for call in waiting { call.resume(throwing: T3CLI.Failure("Quick Chat lost its connection to T3.")) }
+        for call in waiting { call.resume(throwing: T3CLI.Failure("scrap chat lost its connection to T3.")) }
         onClose?()
     }
 
     /// Returns once the server has answered. For a subscription, that is its first update.
     func call(_ method: String, _ payload: [String: Any]) async throws {
-        guard isOpen else { throw T3CLI.Failure("Quick Chat lost its connection to T3.") }
+        guard isOpen else { throw T3CLI.Failure("scrap chat lost its connection to T3.") }
         let id = UUID().uuidString
         try await withCheckedThrowingContinuation { continuation in
             calls[id] = continuation

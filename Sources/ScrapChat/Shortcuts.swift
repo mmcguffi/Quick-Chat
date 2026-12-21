@@ -93,7 +93,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .toggle: "Open or Hide Quick Chat"
+        case .toggle: "Open or Hide scrap chat"
         case .newChat: "New Chat"
         case .chooseModel: "Choose Model"
         case .toggleFast: "Fast Mode"
@@ -103,7 +103,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .browse: "Recent Chats Sidebar"
         case .moveChat: "Move Chat to App"
         case .deleteChat: "Delete Chat"
-        case .hide: "Hide Quick Chat"
+        case .hide: "Hide scrap chat"
         case .settings: "Settings"
         case .shortcuts: "Keyboard Shortcuts"
         }
@@ -142,7 +142,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// Keys that can't be changed, listed so the window shows every key Quick Chat uses.
+/// Keys that can't be changed, listed so the window shows every key scrap chat uses.
 struct FixedShortcut: Identifiable {
     let title: String
     let keys: [String]

@@ -55,7 +55,7 @@ struct KeptChat: Codable, Identifiable {
         return words.count > 44 ? words.prefix(43) + "…" : words
     }
 
-    private static let folder = URL.applicationSupportDirectory.appending(path: "Quick Chat")
+    private static let folder = URL.applicationSupportDirectory.appending(path: "scrap chat")
     private static let file = folder.appending(path: "chats.json")
 
     static func load() -> [KeptChat] {
@@ -85,7 +85,7 @@ struct KeptChat: Codable, Identifiable {
             values.isExcludedFromBackup = true
             try saved.setResourceValues(values)
         } catch {
-            NSLog("Quick Chat couldn’t update its recent chats: %@", error.localizedDescription)
+            NSLog("scrap chat couldn’t update its recent chats: %@", error.localizedDescription)
         }
     }
 
@@ -94,7 +94,7 @@ struct KeptChat: Codable, Identifiable {
         guard !earlier.isEmpty else { return message ?? "" }
         let transcript = earlier.map { ($0.fromUser ? "User: " : "Assistant: ") + $0.text }.joined(separator: "\n\n")
         let next = message.map { "Continue naturally, without mentioning the transcript. My next message:\n\n" + $0 }
-            ?? "I moved it here from Quick Chat to keep it. Reply with one short line, then wait for my next message."
+            ?? "I moved it here from scrap chat to keep it. Reply with one short line, then wait for my next message."
         return """
         We are continuing an earlier chat. This is the transcript so far:
 

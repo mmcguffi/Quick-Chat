@@ -71,7 +71,7 @@ final class Settings: NSObject, NSWindowDelegate {
         let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 580),
                                     styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                                     backing: .buffered, defer: false)
-        window.title = "Quick Chat Settings"
+        window.title = "scrap chat Settings"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -89,7 +89,7 @@ final class Settings: NSObject, NSWindowDelegate {
         return window
     }
 
-    // The shortcut that opens Quick Chat is off while one is being typed, so leaving the window ends that.
+    // The shortcut that opens scrap chat is off while one is being typed, so leaving the window ends that.
     func windowDidResignKey(_ notification: Notification) { Shortcuts.shared.recording = false }
     func windowWillClose(_ notification: Notification) { Shortcuts.shared.recording = false }
     // Apps can be installed, and chats can expire, while the window is in the background.
@@ -175,7 +175,7 @@ struct SettingsView: View {
     @ViewBuilder private var general: some View {
         SettingsCard("Window") {
             SettingRow("When I Click Outside",
-                       "What a click in another app does. On top, Quick Chat stays visible without the keyboard."
+                       "What a click in another app does. On top, scrap chat stays visible without the keyboard."
                            + (shortcuts.label(.toggle).map { " \($0) brings the keyboard back." } ?? ""),
                        reset: chat.hidesOnClickOutside ? { chat.hidesOnClickOutside = false } : nil) {
                 ChoicePicker("When I Click Outside", SettingChoices.clickOutside, chat.hidesOnClickOutside ? 1 : 0) {
@@ -184,7 +184,7 @@ struct SettingsView: View {
             }
         }
         SettingsCard("Chatting") {
-            SettingRow("Start New Chat", "How long Quick Chat can stay hidden before it opens with a new chat.",
+            SettingRow("Start New Chat", "How long scrap chat can stay hidden before it opens with a new chat.",
                        reset: chat.idleMinutes != Chat.defaultIdleMinutes ? { chat.idleMinutes = Chat.defaultIdleMinutes } : nil) {
                 ChoicePicker("Start New Chat", SettingChoices.idle, chat.idleMinutes) { chat.idleMinutes = $0 }
             }
