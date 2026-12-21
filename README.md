@@ -12,7 +12,7 @@ A small Mac panel for quick, temporary chats with Claude and Codex models. Press
 
 <p align="center">
   <img src="docs/sidebar.png" width="54%" alt="The sidebar of recent chats, with a preview of the selected one">
-  <img src="docs/models.png" width="43.6%" alt="The model list, with thinking levels beside it">
+  <img src="docs/models.png" width="43.6%" alt="The model list, with thinking levels and Fast Mode beside it">
 </p>
 
 ## Install
