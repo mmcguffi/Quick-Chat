@@ -176,41 +176,16 @@ struct ChatView: View {
             if !chat.browsable.isEmpty {
                 hairline
                 // New Chat has no use for these. They stay in place, so nothing moves when it is selected.
-                VStack(spacing: 0) {
-                    if let app = chat.destination {
-                        sidebarAction(app.action, keys: shortcuts.label(.moveChat) ?? "") { chat.moveBrowsed() }
-                            .help("\(app.action) to keep this chat\(shortcuts.hint(.moveChat)). Right-click for other apps.")
-                            .disabled(chat.busy)
-                    }
-                    sidebarAction("Delete Chat", keys: shortcuts.label(.deleteChat) ?? "") { chat.deleteBrowsed() }
-                        .help("Delete the selected chat permanently\(shortcuts.hint(.deleteChat))")
-                        .disabled(chat.busy && chat.browsesOpenChat)
-                }
-                .padding(.vertical, 5)
-                .opacity(chat.browsesNewChat ? 0.75 : 1)
-                .disabled(chat.browsesNewChat)
+                SidebarActions(chat: chat)
+                    // A question is only about the chat it was asked for.
+                    .id(chat.browsed)
+                    .opacity(chat.browsesNewChat ? 0.75 : 1)
+                    .disabled(chat.browsesNewChat)
             }
         }
         .frame(width: Self.sidebarWidth - 1)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.black.opacity(0.12))
-    }
-
-    private func sidebarAction(_ title: String, keys: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 4)
-                Text(keys)
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(hintColor)
-            .padding(.horizontal, 18)
-            .frame(height: 26)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
     }
 
     private var movingHint: String { chat.moving?.progress ?? "" }
@@ -946,6 +921,128 @@ private struct HeaderButton: View {
         .onHover { hovered = $0 }
         .accessibilityLabel(label)
         .help(hint)
+    }
+}
+
+/// What can be done with the chat selected in the sidebar. A click asks first, as it is easy to miss a row.
+/// The keys don't, as nobody presses those by accident.
+private struct SidebarActions: View {
+    @ObservedObject var chat: Chat
+    @ObservedObject private var shortcuts = Shortcuts.shared
+    @State private var asking: Question?
+
+    private enum Question {
+        case move(Destination), delete
+
+        var text: String {
+            switch self {
+            case .move(let app): "\(app.action)?"
+            case .delete: "Delete this chat?"
+            }
+        }
+        var answer: String {
+            switch self {
+            case .move(let app): app.confirms ? "Move" : "Continue"
+            case .delete: "Delete"
+            }
+        }
+    }
+
+    private var canDelete: Bool { !(chat.busy && chat.browsesOpenChat) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let asking {
+                Text(asking.text)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .padding(.horizontal, 10)
+                HStack(spacing: 6) {
+                    Button("Cancel") { self.asking = nil }
+                        .buttonStyle(AnswerButton())
+                    Button(asking.answer) { confirm(asking) }
+                        .buttonStyle(AnswerButton(deletes: asking.answer == "Delete"))
+                        .disabled(!allowed(asking))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+            } else {
+                if let app = chat.destination {
+                    SidebarAction(symbol: "arrow.up.right", title: app.action, keys: shortcuts.label(.moveChat)) { asking = .move(app) }
+                        .help("\(app.action) to keep this chat\(shortcuts.hint(.moveChat)). Right-click for other apps.")
+                        .disabled(chat.busy)
+                }
+                SidebarAction(symbol: "trash", title: "Delete Chat", keys: shortcuts.label(.deleteChat)) { asking = .delete }
+                    .help("Delete the selected chat permanently\(shortcuts.hint(.deleteChat))")
+                    .disabled(!canDelete)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+    }
+
+    private func allowed(_ question: Question) -> Bool {
+        switch question {
+        case .move: !chat.busy
+        case .delete: canDelete
+        }
+    }
+
+    private func confirm(_ question: Question) {
+        asking = nil
+        switch question {
+        case .move(let app): chat.moveBrowsed(to: app)
+        case .delete: chat.deleteBrowsed()
+        }
+    }
+}
+
+private struct SidebarAction: View {
+    let symbol: String
+    let title: String
+    let keys: String?
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).font(.system(size: 11)).frame(width: 14)
+                Text(title).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(keys ?? "").font(.system(size: 11)).foregroundStyle(hintColor)
+            }
+            .foregroundStyle(Color.white.opacity(hovered && enabled ? 1 : 0.8))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Color.primary.opacity(hovered && enabled ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(title)
+    }
+}
+
+/// Cancel, or going ahead, at the same width.
+private struct AnswerButton: ButtonStyle {
+    var deletes = false
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lit = enabled && (hovered || configuration.isPressed)
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .frame(maxWidth: .infinity)
+            .frame(height: 24)
+            .background(deletes ? Color(red: 0.90, green: 0.28, blue: 0.30).opacity(lit ? 1 : 0.8) : Color.primary.opacity(lit ? 0.22 : 0.12),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.5)
+            .onHover { hovered = $0 }
     }
 }
 
