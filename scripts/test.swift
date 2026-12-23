@@ -221,21 +221,6 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
            release.version == 12 && url.path == "/mmcguffi/scrap-chat/releases/download/v12/scrap-chat-12.zip" && checksum == digest)
     expect("an asset for another version is rejected", (try? release.archive(for: 13)) == nil)
 
-    let ready = AppUpdates.State.ready(PreparedUpdate(folder: files.temporaryDirectory, app: files.temporaryDirectory, version: 12))
-    expect("the sidebar offers a check until there is an update", ![AppUpdates.State.idle, .current].contains(where: \.offersUpdate)
-           && [.available(release, 12), .downloading(12), ready].allSatisfy(\.offersUpdate))
-    func offered(_ state: AppUpdates.State, finding version: Int) -> Int? {
-        if case .available(_, let version) = state.afterFinding(release, version: version, installed: 6) { version } else { nil }
-    }
-    expect("a check offers a newer release", offered(.idle, finding: 8) == 8 && offered(.current, finding: 6) == nil)
-    expect("checking again replaces the release found earlier", offered(.available(release, 7), finding: 8) == 8)
-    expect("and one already downloaded", offered(ready, finding: 13) == 13)
-    expect("but not with a withdrawn one", offered(ready, finding: 11) == 11)
-    if case .ready = ready.afterFinding(release, version: 12, installed: 6) {} else { expect("the same release stays ready", false) }
-    if case .downloading(7) = AppUpdates.State.downloading(7).afterFinding(release, version: 8, installed: 6) {} else {
-        expect("a check leaves a running download alone", false)
-    }
-
     let chat = Chat()
     expect("an update can restart an empty chat", AppUpdates.restartBlock(chat) == nil)
     chat.draft = "Unsent"

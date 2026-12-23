@@ -140,30 +140,11 @@ final class AppUpdates: ObservableObject {
 
     enum State {
         case idle, current, available(AppRelease, Int), downloading(Int), ready(PreparedUpdate), restarting
-
-        /// There is something newer, so the sidebar offers it instead of a check.
-        var offersUpdate: Bool {
-            switch self {
-            case .idle, .current: false
-            case .available, .downloading, .ready, .restarting: true
-            }
-        }
-
-        /// What a finished check changes. It can replace an update that was found or downloaded earlier.
-        func afterFinding(_ release: AppRelease, version: Int, installed: Int) -> State {
-            switch self {
-            case .downloading, .restarting: self
-            case .ready(let update) where version == update.version: self
-            default: version > installed ? .available(release, version) : .current
-            }
-        }
     }
 
     @Published private(set) var state = State.idle
     @Published private(set) var checking = false
     @Published private(set) var problem: String?
-    /// Downloaded earlier, and still there if the newer one that was found since can't be downloaded.
-    private var fallback: PreparedUpdate?
     private var schedule: Task<Void, Never>?
     private var restartPipe: FileHandle?
 
@@ -171,22 +152,24 @@ final class AppUpdates: ObservableObject {
         guard schedule == nil else { return }
         schedule = Task {
             while !Task.isCancelled {
-                // One that is ready to install stays, unless the user looks for a newer one.
-                if case .ready = state {} else { await check() }
+                await check()
                 do { try await Task.sleep(for: .seconds(24 * 60 * 60)) } catch { return }
             }
         }
     }
 
-    var canCheck: Bool {
+    /// Nothing can be started until this is over.
+    var busy: Bool {
         switch state {
-        case .downloading, .restarting: false
-        default: !checking
+        case .downloading, .restarting: true
+        default: checking
         }
     }
 
     func check() async {
-        guard canCheck else { return }
+        // One that is ready only needs a restart.
+        if case .ready = state { return }
+        guard !busy else { return }
         checking = true
         problem = nil
         // Long enough to see that it did something, even if nothing changed.
@@ -205,25 +188,25 @@ final class AppUpdates: ObservableObject {
                   let release = try? JSONDecoder().decode(AppRelease.self, from: data),
                   let version = release.version else { throw UpdateError.release }
             let installed = AppVersion.number(Bundle.main.infoDictionary ?? [:]) ?? 0
-            let next = state.afterFinding(release, version: version, installed: installed)
-            if case .ready(let update) = state {
-                if version > update.version { fallback = update }
-                // Its release was withdrawn.
-                if version < update.version { discard(update) }
-            } else if let update = fallback, version <= update.version {
-                fallback = nil
-                discard(update)
-            }
-            state = next
+            state = version > installed ? .available(release, version) : .current
         } catch {
-            // A download may have started meanwhile, and has its own problems to report.
-            if case .downloading = state { return }
             problem = UpdateError.release.localizedDescription
         }
     }
 
-    func download(_ release: AppRelease, version: Int) async {
-        guard case .available(_, let offered) = state, offered == version else { return }
+    /// Downloads the newest version there is now, which can be newer than the one found earlier.
+    func downloadLatest() async {
+        guard case .available = state, !busy else { return }
+        #if arch(arm64)
+        await check()
+        guard problem == nil, case .available(let release, let version) = state else { return }
+        await download(release, version: version)
+        #else
+        NSWorkspace.shared.open(AppRelease.releases)
+        #endif
+    }
+
+    private func download(_ release: AppRelease, version: Int) async {
         state = .downloading(version)
         problem = nil
         do {
@@ -235,17 +218,16 @@ final class AppUpdates: ObservableObject {
             let update = try await Task.detached {
                 try PreparedUpdate.prepare(archive: archive, digest: digest, version: version, identifier: identifier)
             }.value
-            if let fallback { discard(fallback) }
-            fallback = nil
             state = .ready(update)
         } catch {
-            state = fallback.map { .ready($0) } ?? .available(release, version)
-            fallback = nil
+            state = .available(release, version)
             problem = (error as? UpdateError ?? .download).localizedDescription
         }
     }
 
-    func restart(with update: PreparedUpdate) {
+    func restart(ending chat: Chat) {
+        guard case .ready(let update) = state, Self.restartBlock(chat) == nil else { return }
+        problem = nil
         do {
             restartPipe = try update.install(at: Bundle.main.bundleURL)
             discard(update)
@@ -258,7 +240,6 @@ final class AppUpdates: ObservableObject {
 
     func cleanUp() {
         if case .ready(let update) = state { discard(update) }
-        if let fallback { discard(fallback) }
     }
 
     private func discard(_ update: PreparedUpdate) {
@@ -266,27 +247,7 @@ final class AppUpdates: ObservableObject {
     }
 }
 
-// MARK: Views
-
 extension AppUpdates {
-    /// What stands in the way: something that went wrong, or that has to happen before restarting.
-    func obstacle(for chat: Chat) -> String? {
-        if checking { return nil }
-        var block: String?
-        if case .ready = state { block = Self.restartBlock(chat) }
-        if problem != nil || block != nil { return [problem, block].compactMap { $0 }.joined(separator: " ") }
-        #if !arch(arm64)
-        if case .available = state { return "Build the update from source on Intel Macs." }
-        #endif
-        return nil
-    }
-
-    /// Everything to say beside the version. A failed check says nothing about being up to date.
-    func detail(for chat: Chat) -> String {
-        guard let obstacle = obstacle(for: chat) else { return status }
-        return state.offersUpdate ? "\(status) \(obstacle)" : obstacle
-    }
-
     /// Restarting ends the open chat, so nothing in it may be unfinished.
     static func restartBlock(_ chat: Chat) -> String? {
         if chat.busy || chat.moving != nil || !chat.queued.isEmpty { return "Wait for the chat to finish, then restart." }
@@ -295,132 +256,94 @@ extension AppUpdates {
         return nil
     }
 
-    /// The next step towards a newer version, if there is one to take now.
-    func nextStep(for chat: Chat) -> (() -> Void)? {
-        // The check may be about to find a newer one.
-        if checking { return nil }
-        switch state {
-        case .available(let release, let version):
-            #if arch(arm64)
-            return { Task { await self.download(release, version: version) } }
-            #else
-            return { NSWorkspace.shared.open(AppRelease.releases) }
-            #endif
-        case .ready(let update):
-            return Self.restartBlock(chat) == nil ? { self.restart(with: update) } : nil
-        default: return nil
-        }
-    }
-
-    /// What the button for the next step says, short enough for the sidebar.
-    var offer: String? {
-        switch state {
-        case .idle, .current: return nil
-        case .available(_, let version):
-            #if arch(arm64)
-            return "Update to Version \(version)"
-            #else
-            return "Version \(version) on GitHub"
-            #endif
-        case .downloading: return "Downloading…"
-        case .ready: return "Restart to Update"
-        case .restarting: return "Restarting…"
-        }
-    }
-
-    var status: String {
+    /// Where things stand, or what is in the way.
+    func status(for chat: Chat) -> String {
         if checking { return "Checking for updates…" }
+        if let problem { return problem }
         switch state {
         case .idle: return "Checks when scrap chat opens and once a day."
         case .current: return "You’re up to date."
-        case .available(_, let version): return "Version \(version) is available."
+        case .available(_, let version):
+            #if arch(arm64)
+            return "Version \(version) is available."
+            #else
+            return "Version \(version) is available. Build it from source on Intel Macs."
+            #endif
         case .downloading(let version): return "Downloading version \(version)…"
-        case .ready(let update): return "Version \(update.version) is ready."
+        case .ready(let update): return Self.restartBlock(chat) ?? "Version \(update.version) is ready. Restart to use it."
         case .restarting: return "Restarting…"
         }
     }
 }
 
-/// Turns while there is something to wait for.
-struct SpinningArrow: View {
-    let spinning: Bool
-
-    var body: some View {
-        // A repeating animation can keep going after it should stop, so the angle comes from the clock.
-        TimelineView(.animation(paused: !spinning)) { time in
-            Image(systemName: "arrow.clockwise")
-                .rotationEffect(.degrees(spinning ? time.date.timeIntervalSinceReferenceDate.remainder(dividingBy: 0.8) * 450 : 0))
-        }
-    }
-}
-
-/// Looks for a newer version, even if one was already found.
-private struct CheckAgainButton: View {
-    @ObservedObject private var updates = AppUpdates.shared
-    @State private var hovered = false
-
-    var body: some View {
-        Button { Task { await updates.check() } } label: {
-            SpinningArrow(spinning: updates.checking || !updates.canCheck)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(hovered && updates.canCheck ? 0.9 : 0.5))
-                .frame(width: 30, height: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!updates.canCheck)
-        .onHover { hovered = $0 }
-        .accessibilityLabel("Check for Updates")
-        .help("Check for an even newer version")
-    }
-}
-
-/// The line under the sidebar's top row that offers the update, or says how a check went.
-struct SidebarUpdate: View {
-    @ObservedObject var chat: Chat
-    @ObservedObject private var updates = AppUpdates.shared
-
-    var body: some View {
-        let step = updates.nextStep(for: chat)
-        VStack(alignment: .leading, spacing: 0) {
-            if let offer = updates.offer {
-                HStack(spacing: 0) {
-                    Button { step?() } label: {
-                        Text(offer)
-                            .font(.system(size: 13))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(step == nil)
-                    CheckAgainButton()
-                }
-            }
-            if let note = updates.state.offersUpdate ? updates.obstacle(for: chat) : updates.detail(for: chat) {
-                Text(note)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, 10)
-                    .padding(.bottom, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The one control beside the version in Settings. Checking again is the small arrow next to the version.
+/// The next step towards the newest version, for Settings.
 struct UpdateButton: View {
     @ObservedObject var chat: Chat
     @ObservedObject private var updates = AppUpdates.shared
 
     var body: some View {
-        if let offer = updates.offer {
-            let step = updates.nextStep(for: chat)
-            Button(offer) { step?() }.disabled(step == nil)
-        } else {
-            Button("Check for Updates") { Task { await updates.check() } }.disabled(!updates.canCheck)
+        switch updates.state {
+        case .idle, .current:
+            Button("Check for Updates") { Task { await updates.check() } }.disabled(updates.busy)
+        case .available, .downloading:
+            Button("Update") { Task { await updates.downloadLatest() } }.disabled(updates.busy)
+        case .ready, .restarting:
+            Button("Restart to Update") { updates.restart(ending: chat) }
+                .disabled(updates.busy || AppUpdates.restartBlock(chat) != nil)
         }
+    }
+}
+
+/// The same steps as a single icon at the top of the sidebar.
+struct SidebarUpdateButton: View {
+    @ObservedObject var chat: Chat
+    /// Tells the sidebar to say how it went.
+    let used: () -> Void
+    @ObservedObject private var updates = AppUpdates.shared
+
+    var body: some View {
+        if case .ready = updates.state {
+            Button("Restart") {
+                used()
+                updates.restart(ending: chat)
+            }
+            .buttonStyle(RestartPill())
+            .help(updates.status(for: chat))
+        } else if updates.busy {
+            // The angle comes from the clock, as a repeating animation can keep going after it should stop.
+            TimelineView(.animation) { time in
+                HeaderIcon(symbol: "arrow.clockwise")
+                    .rotationEffect(.degrees(time.date.timeIntervalSinceReferenceDate.remainder(dividingBy: 0.8) * 450))
+            }
+            .accessibilityLabel(updates.status(for: chat))
+            .help(updates.status(for: chat))
+        } else if case .available = updates.state {
+            HeaderButton(symbol: "arrow.down.circle", label: "Update", hint: "Download the newest version") {
+                used()
+                Task { await updates.downloadLatest() }
+            }
+        } else {
+            HeaderButton(symbol: "arrow.clockwise", label: "Check for Updates", hint: "Check for updates") {
+                used()
+                Task { await updates.check() }
+            }
+        }
+    }
+}
+
+private struct RestartPill: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Color.white.opacity(hovered || configuration.isPressed ? 1 : 0.88), in: Capsule())
+            .frame(height: 26)
+            .padding(.trailing, 4)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
     }
 }
