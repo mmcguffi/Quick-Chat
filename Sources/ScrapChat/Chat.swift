@@ -588,12 +588,12 @@ final class Chat: ObservableObject {
         trim()
     }
 
-    /// Sending a message is what moves a chat to the top.
-    private func markSent() {
+    /// Sending a message is what moves a chat, to the top. One that fails puts it back.
+    private func moveOpenChat(to place: Int, sent: Date?) {
         guard let index = kept.firstIndex(where: { $0.id == current }) else { return }
         var chat = kept.remove(at: index)
-        chat.lastSent = .now
-        kept.insert(chat, at: 0)
+        chat.lastSent = sent
+        kept.insert(chat, at: min(place, kept.count))
     }
 
     /// The open chat's week starts when it closes.
@@ -957,12 +957,12 @@ final class Chat: ObservableObject {
         let message = Message(text: text, fromUser: true, content: RichText(text, typed: true), steered: true, files: files)
         messages.append(message)
         steers.append(message.id)
-        markSent()
         save()
         Task {
             do {
                 try session.share(sharedFiles)
                 try await session.steer(text + SharedFile.note(files, at: session.location), to: lastUsed ?? choice)
+                moveOpenChat(to: 0, sent: .now)
             } catch {
                 messages.removeAll { $0.id == message.id }
                 steers.removeAll { $0 == message.id }
@@ -1002,7 +1002,8 @@ final class Chat: ObservableObject {
         else if stopped == nil { messages.append(asked) }
         steers = [asked.id]
         lastUsed = choice
-        markSent()
+        let place = place, lastSent = kept.first { $0.id == current }?.lastSent
+        moveOpenChat(to: 0, sent: .now)
         if edit == nil { save() }
         busy = true
         Task {
@@ -1103,6 +1104,7 @@ final class Chat: ObservableObject {
                     messages.removeAll { $0.id == asked.id }
                 }
                 lastUsed = previous
+                moveOpenChat(to: place, sent: lastSent)
                 stoppedNow = true
             }
         }

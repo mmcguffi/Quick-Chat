@@ -85,10 +85,13 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.stepSidebar(1)
     expect("and moves on from its place", chat.browsed == chat.browsable[2].id)
     chat.closeSidebar()
+    let unsent = chat.browsable[1].lastSent
     chat.draft = "More"
     chat.send()
     expect("sending a message moves its chat to the top", titles() == ["Chat 4", "Chat 6", "Chat 3", "Chat 2"], titles())
-    expect("where it stays", wait { !chat.busy } && KeptChat.load().map(\.title) == titles() && titles()[0] == "Chat 4", titles())
+    expect("one that fails to send puts it back",
+           wait { !chat.busy } && titles() == ["Chat 6", "Chat 4", "Chat 3", "Chat 2"] && KeptChat.load().map(\.title) == titles(), titles())
+    expect("along with its time", KeptChat.load()[1].lastSent == unsent)
     chat.reset()
 
     // There is no T3 here, so this can't be sent.
