@@ -20,6 +20,8 @@ struct KeptChat: Codable, Identifiable {
     let lines: [Line]
     /// Missing from chats saved before they expired.
     var lastUsed: Date?
+    /// When it was last sent a message, which is what the chats are ordered by. Missing from chats saved by earlier versions.
+    var lastSent: Date?
     var fast: Bool?
 
     /// Kept chats are deleted this many hours after they were last open.
@@ -64,11 +66,12 @@ struct KeptChat: Codable, Identifiable {
         return chats.map { chat in
             var chat = chat
             chat.lastUsed = chat.lastUsed ?? .now
+            chat.lastSent = chat.lastSent ?? chat.lastUsed
             return chat
         }
     }
 
-    /// Newest first. Saving none removes the file.
+    /// In the order they are listed. Saving none removes the file.
     static func save(_ chats: [KeptChat]) {
         do {
             if chats.isEmpty {

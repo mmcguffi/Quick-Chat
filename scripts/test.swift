@@ -55,10 +55,13 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     for number in 1...6 { chat.reopen(made("Chat \(number)")); chat.reset() }
     expect("five are kept", titles() == ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"], titles())
     chat.reopen(chat.recent[2])
-    expect("the open chat is one of the five", titles() == ["Chat 4", "Chat 6", "Chat 5", "Chat 3", "Chat 2"], titles())
-    expect("on disk too", KeptChat.load().count == 5)
+    expect("the open chat is one of the five and stays in its place",
+           titles() == ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"] && chat.browsable[2].id == chat.current, titles())
+    expect("on disk too", KeptChat.load().map(\.title) == titles())
+    let sent = chat.browsable[2].lastSent
     expect("Settings counts what a lower limit deletes", chat.losses(count: 3, hours: 24) == 2 && chat.losses(count: 5, hours: 24) == 0)
     chat.reset()
+    expect("closing it doesn't move it either", titles()[2] == "Chat 4" && chat.recent[2].lastSent == sent, titles())
 
     chat.draft = "Not sent yet"
     chat.openSidebar()
@@ -73,13 +76,19 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.stepSidebar(1)
     expect("then the one before it", chat.browsed == chat.recent[1].id)
     chat.deleteBrowsed()
-    expect("and deletes it", titles() == ["Chat 4", "Chat 5", "Chat 3", "Chat 2"], titles())
+    expect("and deletes it", titles() == ["Chat 6", "Chat 4", "Chat 3", "Chat 2"], titles())
     expect("then selects the one after it", chat.browsed == chat.recent[1].id)
     chat.openBrowsed()
-    expect("Return opens the selected chat", chat.messages.first?.text == "Chat 5" && !chat.browsing)
+    expect("Return opens the selected chat", chat.messages.first?.text == "Chat 4" && !chat.browsing)
     chat.openSidebar()
     expect("the sidebar opens on a chat that has started", chat.browsesOpenChat)
+    chat.stepSidebar(1)
+    expect("and moves on from its place", chat.browsed == chat.browsable[2].id)
     chat.closeSidebar()
+    chat.draft = "More"
+    chat.send()
+    expect("sending a message moves its chat to the top", titles() == ["Chat 4", "Chat 6", "Chat 3", "Chat 2"], titles())
+    expect("where it stays", wait { !chat.busy } && KeptChat.load().map(\.title) == titles() && titles()[0] == "Chat 4", titles())
     chat.reset()
 
     // There is no T3 here, so this can't be sent.
@@ -314,7 +323,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the open chat and draft are ready to continue", chat.current == shown && chat.messages.count == 2 && chat.draft == "Typed text")
 
     chat.openSidebar()
-    chat.stepSidebar(1)
+    chat.stepSidebar(-1)
     expect("the sidebar previews another chat", chat.browsed == other.id && chat.current == shown)
     // These aren't sent to the panel, where they would wait for the mouse.
     let middle = NSPoint(x: panel.frame.width - 100, y: panel.frame.height / 2)
@@ -344,7 +353,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.reopen(kept)
     chat.editPrompt(chat.messages[0].id)
     chat.openSidebar()
-    chat.stepSidebar(1)
+    chat.stepSidebar(-1)
     clickChat()
     expect("a click goes back to a prompt being edited", !chat.browsing && chat.current == shown && chat.editingPrompt != nil)
     chat.cancelPromptEdit()

@@ -248,7 +248,8 @@ struct ChatView: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: chat.browsed) { if let id = chat.browsed { proxy.scrollTo(id) } }
+            // The open chat can be further down than what fits.
+            .onChange(of: chat.browsed, initial: true) { if let id = chat.browsed { proxy.scrollTo(id) } }
         }
     }
 
@@ -980,7 +981,7 @@ private struct RecentRow: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(chat.title).font(.system(size: 13))
-                Text([model?.shortName, isOpen ? "Open" : chat.lastUsed?.formatted(.relative(presentation: .named))]
+                Text([model?.shortName, isOpen ? "Open" : chat.lastSent?.formatted(.relative(presentation: .named))]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
