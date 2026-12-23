@@ -161,14 +161,6 @@ struct SettingsView: View {
                 PageButton(page: page, selected: navigation.page == page) { navigation.page = page }
             }
             Spacer(minLength: 0)
-            UpdateControls(chat: chat)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
-            Text(AppVersion.text)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.white.opacity(0.42))
-                .textSelection(.enabled)
-                .padding(.horizontal, 10)
         }
         .padding(.horizontal, 10)
         // Clear of the window's own buttons.
@@ -216,6 +208,17 @@ struct SettingsView: View {
                     chat.followUp = $0 == 0 ? .steer : .queue
                 }
             }
+        }
+        SettingsCard("Software Update") {
+            HStack(spacing: 16) {
+                Text(AppVersion.text)
+                    .font(.system(size: 13, weight: .medium))
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+                UpdateControls(chat: chat)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 

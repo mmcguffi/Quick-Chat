@@ -138,7 +138,15 @@ final class AppUpdates: ObservableObject {
     static let shared = AppUpdates()
 
     enum State {
-        case idle, checking, current, available(AppRelease, Int), downloading, ready(PreparedUpdate), restarting
+        case idle, checking(hadUpdate: Bool), current, available(AppRelease, Int), downloading, ready(PreparedUpdate), restarting
+
+        var showsUpdate: Bool {
+            switch self {
+            case .idle, .current: false
+            case .checking(let hadUpdate): hadUpdate
+            case .available, .downloading, .ready, .restarting: true
+            }
+        }
     }
 
     @Published private(set) var state = State.idle
@@ -162,7 +170,7 @@ final class AppUpdates: ObservableObject {
         default: break
         }
         let previous = state
-        state = .checking
+        state = .checking(hadUpdate: previous.showsUpdate)
         problem = nil
         do {
             var request = URLRequest(url: AppRelease.latest, timeoutInterval: 20)

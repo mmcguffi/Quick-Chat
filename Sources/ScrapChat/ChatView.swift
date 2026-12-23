@@ -160,6 +160,7 @@ struct ChatView: View {
             HStack(spacing: 0) {
                 Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 4)
+                UpdateHeaderButton(chat: chat)
                 HeaderButton(symbol: "gearshape", label: "Settings",
                              hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
                 HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
@@ -194,11 +195,6 @@ struct ChatView: View {
                 .opacity(chat.browsesNewChat ? 0.75 : 1)
                 .disabled(chat.browsesNewChat)
             }
-            hairline
-            UpdateControls(chat: chat)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
         }
         .frame(width: Self.sidebarWidth - 1)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -855,6 +851,26 @@ private struct FileChip: View {
         .help((file.path.map(FileAccess.shorten) ?? file.name)
               + (file.namesOnly ? "\nThe chat sees the names in here, not what is inside them." : "\nThe chat can read this."))
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct UpdateHeaderButton: View {
+    let chat: Chat
+    @ObservedObject private var updates = AppUpdates.shared
+    @State private var showingOptions = false
+
+    var body: some View {
+        if updates.state.showsUpdate {
+            HeaderButton(symbol: "arrow.down.to.line", label: "App Update", hint: "Show app update options") {
+                showingOptions.toggle()
+            }
+            .popover(isPresented: $showingOptions, arrowEdge: .top) {
+                UpdateControls(chat: chat)
+                    .frame(width: 220, alignment: .leading)
+                    .padding(12)
+            }
+            .onDisappear { showingOptions = false }
+        }
     }
 }
 
