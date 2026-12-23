@@ -767,7 +767,7 @@ struct ChatView: View {
                 if chat.isFast {
                     Checkmark()
                 } else {
-                    Text(shortcuts.label(.toggleFast) ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(shortcuts.label(.toggleFast) ?? "").font(.system(size: 11)).foregroundStyle(hintColor)
                 }
             }
             .modifier(PickerRow(highlighted: chat.isFast, active: false))
