@@ -7,7 +7,6 @@ struct ChatView: View {
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
-    @State private var copiedPrompt: Chat.Message.ID?
 
     /// Text highlighted in the conversation, with its first and last lines in the panel's coordinates.
     private struct Selection {
@@ -23,8 +22,9 @@ struct ChatView: View {
     /// The sidebar shows something other than the open chat.
     private var aside: Bool { previewing || chat.browsesNewChat }
     private var hasConversation: Bool { aside || !chat.messages.isEmpty || chat.error != nil }
-    private var typed: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var written: Bool { typed || !chat.draftFiles.isEmpty }
+    private var written: Bool {
+        !chat.draftQuotes.isEmpty || !chat.draftFiles.isEmpty || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var canSend: Bool { chat.moving == nil && written }
     /// Return resumes the stopped reply while nothing is typed.
     private var resumes: Bool { !written && chat.canResume }
@@ -72,13 +72,6 @@ struct ChatView: View {
         .onChange(of: chat.picking) { claimFocus() }
         .onChange(of: chat.browsing) { claimFocus() }
         .onChange(of: searching) { if searching { selection = nil } }
-        .task(id: copiedPrompt) {
-            guard copiedPrompt != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(1.5))
-                copiedPrompt = nil
-            } catch {}
-        }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
         // Posted once the highlighting is finished, not while dragging.
@@ -333,81 +326,41 @@ struct ChatView: View {
 
     /// Above the highlighted text, or below it when there's no room.
     @ViewBuilder private func quoteButton(in content: GeometryProxy) -> some View {
-        if let selection {
+        if let selection, chat.moving == nil {
             let size = CGSize(width: 76, height: 28)
             let origin = content.frame(in: .global).origin
             let scrolled = -content.frame(in: .named("conversation")).minY
             let above = selection.first.minY - origin.y - size.height - 5
-            Button { quote(selection.text) } label: {
-                Label("Quote", systemImage: "text.quote")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: size.width, height: size.height)
-                    .background {
-                        Capsule().fill(Color(white: 0.36))
-                        Capsule().inset(by: 1).fill(Color(white: 0.20))
+            QuoteActionButton(title: "Quote", hint: "Quote this in your message") { quote(selection.text) }
+                .frame(width: size.width, height: size.height)
+                .background {
+                    Capsule().fill(Color(white: 0.36))
+                    Capsule().inset(by: 1).fill(Color(white: 0.20))
+                }
+                .overlay {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.quote")
+                        Text("Quote")
                     }
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-            .help("Quote this in your message")
-            .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
-                    y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
+                        y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
         }
     }
 
     @ViewBuilder private func messageView(_ message: Chat.Message, latest: Bool) -> some View {
         if message.fromUser {
-            HStack(alignment: .bottom, spacing: 8) {
-                HStack(spacing: 0) {
-                    if !message.text.isEmpty {
-                        HeaderButton(symbol: copiedPrompt == message.id ? "checkmark" : "doc.on.doc",
-                                     label: "Copy prompt", hint: copiedPrompt == message.id ? "Copied" : "Copy prompt") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.text, forType: .string)
-                            copiedPrompt = message.id
-                        }
-                    }
-                    if !aside {
-                        HeaderButton(symbol: "pencil", label: "Edit prompt", hint: "Edit and resend this prompt") {
-                            chat.editPrompt(message.id)
-                        }
-                        .disabled(!chat.canEditPrompt || chat.editingPrompt == message.id)
-                    }
-                }
-                userMessage(message)
-            }
-            .padding(.leading, 20)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            Prompt(message: message, latest: latest, canEdit: chat.canEditPrompt && chat.editingPrompt != message.id,
+                   edit: aside ? nil : { chat.editPrompt(message.id) })
+                .padding(.leading, 90)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         } else {
             Reply(message: message, latest: latest)
-        }
-    }
-
-    private func userMessage(_ message: Chat.Message) -> some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if let change = message.change {
-                Text(change)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            if message.steered {
-                Label("Steer", systemImage: "arrow.turn.down.right")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help("Sent while the reply above was being written, and added to it")
-            }
-            if !message.files.isEmpty {
-                VStack(alignment: .trailing, spacing: 4) {
-                    ForEach(message.files) { FileChip(file: $0) }
-                }
-            }
-            if !message.text.isEmpty {
-                MessageText(content: message.content, hugs: true)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
         }
     }
 
@@ -459,6 +412,36 @@ struct ChatView: View {
 
     // MARK: Composer
 
+    private var draftQuotes: some View {
+        let rowHeight: CGFloat = 44
+        let spacing: CGFloat = 4
+        let visible = CGFloat(min(chat.draftQuotes.count, 3))
+        return ScrollView {
+            VStack(spacing: spacing) {
+                ForEach(chat.draftQuotes) { quote in
+                    HStack(spacing: 8) {
+                        Image(systemName: "text.quote")
+                            .font(.system(size: 12, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text(verbatim: quote.text)
+                            .font(.system(size: 12))
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("Quoted text: \(quote.text)")
+                        RemoveQuoteButton { chat.removeQuote(quote) }
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 8)
+                    .frame(height: rowHeight)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .frame(height: visible * (rowHeight + spacing) - spacing)
+        .padding(.horizontal, 8)
+    }
+
     /// What the model can read once the message is sent. Shown while typing, so a path never opens anything unseen.
     private var draftFiles: some View {
         ScrollView(.horizontal) {
@@ -487,6 +470,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 8)
                 }
+                if !chat.draftQuotes.isEmpty { draftQuotes }
                 if !chat.draftFiles.isEmpty { draftFiles }
                 Composer(text: $chat.draft, handle: composerHandle, onFocus: {
                     // AppKit can report this in the middle of a view update.
@@ -500,6 +484,7 @@ struct ChatView: View {
                                      : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
                                                                                                 : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
                                      : chat.editingPrompt != nil ? "Edit prompt…"
+                                     : !chat.draftQuotes.isEmpty ? "Add a message…"
                                      : chat.canResume ? "Press Return to resume, or write something new…"
                                      : hasConversation ? "Continue previous chat" + (shortcuts.label(.newChat).map { " or press \($0) to start a new chat" } ?? "…")
                                      : "Start a temporary chat…",
@@ -854,6 +839,70 @@ private struct FileChip: View {
     }
 }
 
+private struct RemoveQuoteButton: View {
+    let remove: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        let highlighted = enabled && hovered
+        QuoteActionButton(title: "Remove quote", hint: "Remove quote", perform: remove)
+            .frame(width: 26, height: 26)
+            .overlay {
+                ZStack {
+                    Circle().fill(.white.opacity(highlighted ? 0.16 : 0))
+                    Circle().strokeBorder(.white.opacity(highlighted ? 0.32 : 0.20))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.white.opacity(highlighted ? 1 : 0.62))
+                }
+                .frame(width: 16, height: 16)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .onHover { hovered = $0 }
+    }
+}
+
+/// SwiftUI draws the label while AppKit handles clicks and the pointing-hand cursor.
+private struct QuoteActionButton: NSViewRepresentable {
+    let title: String
+    let hint: String
+    let perform: () -> Void
+
+    func makeNSView(context: Context) -> Control { Control() }
+    func updateNSView(_ view: Control, context: Context) {
+        view.title = title
+        view.toolTip = hint
+        if view.isEnabled != context.environment.isEnabled {
+            view.isEnabled = context.environment.isEnabled
+            view.window?.invalidateCursorRects(for: view)
+        }
+        view.perform = perform
+    }
+
+    final class Control: NSButton {
+        var perform: (() -> Void)?
+
+        init() {
+            super.init(frame: .zero)
+            isBordered = false
+            isTransparent = true
+            refusesFirstResponder = true
+            target = self
+            action = #selector(invoke)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func resetCursorRects() {
+            if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
+        }
+
+        @objc private func invoke() { perform?() }
+    }
+}
+
 private struct UpdateHeaderButton: View {
     let chat: Chat
     @ObservedObject private var updates = AppUpdates.shared
@@ -949,6 +998,63 @@ private struct Checkmark: View {
         Image(systemName: "checkmark")
             .font(.system(size: 11, weight: .semibold))
             .accessibilityHidden(true)
+    }
+}
+
+private struct Prompt: View {
+    let message: Chat.Message
+    let latest: Bool
+    let canEdit: Bool
+    let edit: (() -> Void)?
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            content
+            if !message.text.isEmpty || edit != nil {
+                HStack(spacing: 1) {
+                    if !message.text.isEmpty {
+                        CopyButton(text: message.text, label: "Copy prompt")
+                    }
+                    if let edit {
+                        MessageActionButton(symbol: "pencil", label: "Edit prompt", hint: "Edit and resend this prompt", action: edit)
+                            .disabled(!canEdit)
+                    }
+                }
+                .padding(.trailing, 4)
+                .opacity(latest || hovered ? 1 : 0)
+                .allowsHitTesting(latest || hovered)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+
+    private var content: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let change = message.change {
+                Text(change)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if message.steered {
+                Label("Steer", systemImage: "arrow.turn.down.right")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Sent while the reply above was being written, and added to it")
+            }
+            if !message.files.isEmpty {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(message.files) { FileChip(file: $0) }
+                }
+            }
+            if !message.text.isEmpty {
+                MessageText(content: message.content, hugs: true)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        }
     }
 }
 
