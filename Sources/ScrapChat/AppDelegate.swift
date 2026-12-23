@@ -276,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 // Hiding also closes the sidebar.
                 if self.chat.picking { self.chat.closePicker() }
+                else if self.chat.asking != nil { self.chat.cancelQuestion() }
                 else if self.chat.editingPrompt != nil, !self.chat.browsing { self.chat.cancelPromptEdit() }
                 else { self.hide() }
             }
@@ -288,7 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     case kVK_Tab: if !isRepeat { chat.stepSidebar(shift ? -1 : 1) }
                     case kVK_DownArrow: chat.stepSidebar(1)
                     case kVK_UpArrow: chat.stepSidebar(-1)
-                    case kVK_Return, kVK_ANSI_KeypadEnter: chat.openBrowsed()
+                    // Neither opens the chat nor answers for it while there is a question.
+                    case kVK_Return, kVK_ANSI_KeypadEnter: if chat.asking == nil { chat.openBrowsed() }
                     default: break
                     }
                     // Nothing can be typed until a chat is open.

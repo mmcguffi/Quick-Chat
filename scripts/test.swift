@@ -322,6 +322,8 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
 
         // Removing the quote gives the keyboard back to the message box.
         expect("the composer has the keyboard", wait { panel.firstResponder is ComposerView })
+        // So does the panel coming to the front, a moment later. That must not end the highlighting below.
+        _ = wait(0.3) { false }
         expect("the reply can be highlighted again", panel.makeFirstResponder(reply))
         reply.setSelectedRange(NSRange(location: 0, length: 2))
         // Highlighting follows the mouse until it comes up.
@@ -449,9 +451,9 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.reopen(made("Keep me"))
     chat.reopen(made("Delete me"))
     chat.openSidebar()
-    func press(x: CGFloat, bottom: CGFloat) {
-        // The new layout has to be on screen before it can be clicked.
-        _ = wait(0.4) { false }
+    func press(x: CGFloat, bottom: CGFloat, quickly: Bool = false) {
+        // The new layout has to be on screen before it can be clicked, and this isn't a double-click.
+        _ = wait(quickly ? 0.1 : NSEvent.doubleClickInterval + 0.2) { false }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: bottom), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
@@ -465,6 +467,12 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("a click on Delete Chat asks first", titles() == before, titles())
     press(x: 60, bottom: 19)
     expect("Cancel keeps the chat", titles() == before, titles())
+    press(x: 145, bottom: 19)
+    press(x: 145, bottom: 19, quickly: true)
+    expect("a double-click isn't an answer", titles() == before && chat.asking != nil, titles())
+    chat.stepSidebar(1)
+    expect("selecting another chat takes the question away", chat.asking == nil)
+    chat.stepSidebar(-1)
     press(x: 60, bottom: 19)
     press(x: 145, bottom: 19)
     expect("Delete deletes it", titles() == Array(before.dropFirst()), titles())

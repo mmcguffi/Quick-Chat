@@ -174,10 +174,24 @@ final class Chat: ObservableObject {
 
     /// Whether the sidebar of recent chats is open.
     @Published private(set) var browsing = false {
-        didSet { if browsing != oldValue { pinnedWidth = measuredWidth?() } }
+        didSet {
+            guard browsing != oldValue else { return }
+            pinnedWidth = measuredWidth?()
+            asking = nil
+        }
     }
     /// The chat shown while browsing. Return opens it.
-    @Published private(set) var browsed: KeptChat.ID?
+    @Published private(set) var browsed: KeptChat.ID? {
+        // A question is only about the chat it was asked for.
+        didSet { if browsed != oldValue { asking = nil } }
+    }
+    /// What a click in the sidebar wants to do with the selected chat, waiting for the user's answer.
+    @Published private(set) var asking: SidebarQuestion?
+    private var askedAt = Date.distantPast
+
+    enum SidebarQuestion {
+        case move(Destination), delete
+    }
     private(set) var preview: [Message] = []
     /// Holds the chat's width still while the panel grows or shrinks around the sidebar.
     @Published var pinnedWidth: CGFloat?
@@ -554,6 +568,23 @@ final class Chat: ObservableObject {
     /// Deletes the selected chat for good and moves on to the one after it.
     func deleteBrowsed() {
         if let browsed { delete(browsed) }
+    }
+
+    func ask(_ question: SidebarQuestion) {
+        asking = question
+        askedAt = Date()
+    }
+
+    func cancelQuestion() { asking = nil }
+
+    func confirmQuestion() {
+        // The answers appear under the pointer, so the second half of a double-click isn't one.
+        guard let question = asking, Date().timeIntervalSince(askedAt) > NSEvent.doubleClickInterval else { return }
+        asking = nil
+        switch question {
+        case .move(let app): moveBrowsed(to: app)
+        case .delete: deleteBrowsed()
+        }
     }
 
     private func delete(_ id: KeptChat.ID) {

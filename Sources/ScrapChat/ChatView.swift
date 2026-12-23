@@ -185,8 +185,6 @@ struct ChatView: View {
                 hairline
                 // New Chat has no use for these. They stay in place, so nothing moves when it is selected.
                 SidebarActions(chat: chat)
-                    // A question is only about the chat it was asked for.
-                    .id(chat.browsed)
                     .opacity(chat.browsesNewChat ? 0.75 : 1)
                     .disabled(chat.browsesNewChat)
             }
@@ -932,51 +930,43 @@ struct HeaderButton: View {
 private struct SidebarActions: View {
     @ObservedObject var chat: Chat
     @ObservedObject private var shortcuts = Shortcuts.shared
-    @State private var asking: Question?
-
-    private enum Question {
-        case move(Destination), delete
-
-        var text: String {
-            switch self {
-            case .move(let app): "\(app.action)?"
-            case .delete: "Delete this chat?"
-            }
-        }
-        var answer: String {
-            switch self {
-            case .move(let app): app.confirms ? "Move" : "Continue"
-            case .delete: "Delete"
-            }
-        }
-    }
 
     private var canDelete: Bool { !(chat.busy && chat.browsesOpenChat) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let asking {
-                Text(asking.text)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .padding(.horizontal, 10)
+            if let asking = chat.asking {
+                // Without an app to move to there is one row, and the answers say enough.
+                if chat.destination != nil {
+                    Text(text(asking))
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .padding(.horizontal, 10)
+                }
                 HStack(spacing: 6) {
-                    Button("Cancel") { self.asking = nil }
+                    Button("Cancel") { chat.cancelQuestion() }
                         .buttonStyle(AnswerButton())
-                    Button(asking.answer) { confirm(asking) }
-                        .buttonStyle(AnswerButton(deletes: asking.answer == "Delete"))
-                        .disabled(!allowed(asking))
+                    switch asking {
+                    case .move(let app):
+                        Button(app.confirms ? "Move" : "Continue") { chat.confirmQuestion() }
+                            .buttonStyle(AnswerButton())
+                            .disabled(chat.busy)
+                    case .delete:
+                        Button("Delete") { chat.confirmQuestion() }
+                            .buttonStyle(AnswerButton(deletes: true))
+                            .disabled(!canDelete)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
             } else {
                 if let app = chat.destination {
-                    SidebarAction(symbol: "arrow.up.right", title: app.action, keys: shortcuts.label(.moveChat)) { asking = .move(app) }
+                    SidebarAction(symbol: "arrow.up.right", title: app.action, keys: shortcuts.label(.moveChat)) { chat.ask(.move(app)) }
                         .help("\(app.action) to keep this chat\(shortcuts.hint(.moveChat)). Right-click for other apps.")
                         .disabled(chat.busy)
                 }
-                SidebarAction(symbol: "trash", title: "Delete Chat", keys: shortcuts.label(.deleteChat)) { asking = .delete }
+                SidebarAction(symbol: "trash", title: "Delete Chat", keys: shortcuts.label(.deleteChat)) { chat.ask(.delete) }
                     .help("Delete the selected chat permanently\(shortcuts.hint(.deleteChat))")
                     .disabled(!canDelete)
             }
@@ -985,18 +975,10 @@ private struct SidebarActions: View {
         .padding(.vertical, 5)
     }
 
-    private func allowed(_ question: Question) -> Bool {
+    private func text(_ question: Chat.SidebarQuestion) -> String {
         switch question {
-        case .move: !chat.busy
-        case .delete: canDelete
-        }
-    }
-
-    private func confirm(_ question: Question) {
-        asking = nil
-        switch question {
-        case .move(let app): chat.moveBrowsed(to: app)
-        case .delete: chat.deleteBrowsed()
+        case .move(let app): "\(app.action)?"
+        case .delete: "Delete this chat?"
         }
     }
 }
