@@ -235,8 +235,12 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         panel.makeFirstResponder(reply)
         reply.setSelectedRange(NSRange(location: 0, length: 5))
         NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
-        func quoteButton() -> NSButton? { find(NSButton.self, in: content).first { $0.attributedTitle.string == "Quote" } }
+        func quoteButton() -> NSButton? { find(NSButton.self, in: content).first { $0.title == "Quote" } }
         expect("selecting reply text shows the Quote button", wait { quoteButton() != nil })
+        if let button = quoteButton() {
+            let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+            expect("the Quote button accepts mouse hits", button.hitTest(center) === button)
+        }
         quoteButton()?.performClick(nil)
         expect("the Quote button attaches the selection", chat.draftQuotes.map(\.text) == ["Here:"])
     }

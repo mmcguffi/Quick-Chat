@@ -349,6 +349,16 @@ struct ChatView: View {
                     Capsule().fill(Color(white: 0.36))
                     Capsule().inset(by: 1).fill(Color(white: 0.20))
                 }
+                .overlay {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.quote")
+                        Text("Quote")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
                         y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
@@ -893,7 +903,7 @@ private struct FileChip: View {
     }
 }
 
-/// An AppKit button supplies its own cursor above the selectable message text.
+/// AppKit handles the button's clicks and cursor above the selectable message text.
 private struct QuoteButton: NSViewRepresentable {
     let quote: () -> Void
 
@@ -906,15 +916,9 @@ private struct QuoteButton: NSViewRepresentable {
         init() {
             super.init(frame: .zero)
             isBordered = false
+            isTransparent = true
             refusesFirstResponder = true
-            attributedTitle = NSAttributedString(string: "Quote", attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: NSColor.white,
-            ])
-            image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
-            imagePosition = .imageLeading
-            contentTintColor = .white
+            title = "Quote"
             toolTip = "Quote this in your message"
             target = self
             action = #selector(quoteSelection)
