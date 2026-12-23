@@ -225,6 +225,7 @@ struct UpdateControls: View {
 
     private var restartBlock: String? {
         if chat.busy || chat.moving != nil || !chat.queued.isEmpty { return "Wait for the chat to finish." }
+        if chat.editingPrompt != nil { return "Finish or cancel editing your prompt first." }
         if !chat.draft.isEmpty || !chat.draftFiles.isEmpty { return "Send or clear your draft first." }
         return nil
     }
