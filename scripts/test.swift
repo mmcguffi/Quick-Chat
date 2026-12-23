@@ -274,15 +274,15 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         expect("the reply has text to select", false)
     }
 
-    func click(at point: NSPoint) {
-        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
-                                             timestamp: 0, windowNumber: panel.windowNumber, context: nil,
-                                             eventNumber: 0, clickCount: 1, pressure: 1) else { return }
-        panel.sendEvent(event)
+    func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: modifiers,
+                           timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                           eventNumber: 0, clickCount: 1, pressure: 1)!
     }
+    func click(at point: NSPoint) { panel.sendEvent(press(at: point)) }
 
     // The panel's chat, with another to browse.
-    let shown = chat.current, other = made("Another chat")
+    let shown = chat.current, other = made("Another chat", reply: String(repeating: "A long reply.\n\n", count: 60))
     chat.keepCount = 5
     chat.reopen(other)
     let kept = KeptChat(id: shown, model: nil, effort: nil, lines: made("Show me code").lines)
@@ -316,6 +316,20 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.openSidebar()
     chat.stepSidebar(1)
     expect("the sidebar previews another chat", chat.browsed == other.id && chat.current == shown)
+    // These aren't sent to the panel, where they would wait for the mouse.
+    let middle = NSPoint(x: panel.frame.width - 100, y: panel.frame.height / 2)
+    expect("Control-click doesn't open it", !content.openBrowsed(with: press(at: middle, .control)) && chat.browsing)
+    func scroller() -> NSScroller? {
+        let view = find(NSScrollView.self, in: content).first { $0.convert($0.bounds, to: nil).contains(middle) }
+        view?.scrollerStyle = .legacy
+        view?.hasVerticalScroller = true
+        return view?.verticalScroller
+    }
+    expect("nor does its scroll bar", wait {
+        guard let bar = scroller(), bar.bounds.height > 0 else { return false }
+        let point = bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: nil)
+        return content.hitTest(point) is NSScroller && !content.openBrowsed(with: press(at: point))
+    } && chat.browsing)
     clickChat()
     expect("a click on that chat opens it", !chat.browsing && chat.current == other.id && chat.messages.first?.text == "Another chat")
     expect("ready for typing", composerIsFocused() && chat.draft == "Typed text")
@@ -325,9 +339,21 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the sidebar previews a new chat", chat.browsesNewChat)
     clickChat()
     expect("a click there starts it", !chat.browsing && chat.messages.isEmpty)
-    expect("and keeps the chat it replaces", chat.recent.contains { $0.id == other.id })
+    expect("and keeps the draft and the chat it replaces", chat.draft == "Typed text" && chat.recent.contains { $0.id == other.id })
+
     chat.reopen(kept)
-    chat.draft = "Typed text"
+    chat.editPrompt(chat.messages[0].id)
+    chat.openSidebar()
+    chat.stepSidebar(1)
+    clickChat()
+    expect("a click goes back to a prompt being edited", !chat.browsing && chat.current == shown && chat.editingPrompt != nil)
+    chat.cancelPromptEdit()
+
+    chat.keepCount = 0
+    chat.openSidebar()
+    chat.stepSidebar(-1)
+    clickChat()
+    expect("and to a chat that isn't kept", !chat.browsing && chat.current == shown && chat.messages.count == 2)
 
     func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
     expect("the close button is on the corner", close.isVisible && onCorner(), close.frame)
