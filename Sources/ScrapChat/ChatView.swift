@@ -7,6 +7,7 @@ struct ChatView: View {
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
+    @State private var copiedPrompt: Chat.Message.ID?
 
     /// Text highlighted in the conversation, with its first and last lines in the panel's coordinates.
     private struct Selection {
@@ -71,6 +72,13 @@ struct ChatView: View {
         .onChange(of: chat.picking) { claimFocus() }
         .onChange(of: chat.browsing) { claimFocus() }
         .onChange(of: searching) { if searching { selection = nil } }
+        .task(id: copiedPrompt) {
+            guard copiedPrompt != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(1.5))
+                copiedPrompt = nil
+            } catch {}
+        }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
         // Posted once the highlighting is finished, not while dragging.
@@ -265,7 +273,7 @@ struct ChatView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    if chat.needsFullApp, !chat.busy, !aside { handoff }
+                    if chat.needsFullApp, !chat.busy, !aside, chat.editingPrompt == nil { handoff }
                     if let error = chat.error, !aside {
                         Text(error)
                             .font(.system(size: 12))
@@ -349,34 +357,56 @@ struct ChatView: View {
 
     @ViewBuilder private func messageView(_ message: Chat.Message, latest: Bool) -> some View {
         if message.fromUser {
-            VStack(alignment: .trailing, spacing: 8) {
-                if let change = message.change {
-                    Text(change)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                if message.steered {
-                    Label("Steer", systemImage: "arrow.turn.down.right")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .help("Sent while the reply above was being written, and added to it")
-                }
-                if !message.files.isEmpty {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        ForEach(message.files) { FileChip(file: $0) }
+            HStack(alignment: .bottom, spacing: 8) {
+                HStack(spacing: 0) {
+                    if !message.text.isEmpty {
+                        HeaderButton(symbol: copiedPrompt == message.id ? "checkmark" : "doc.on.doc",
+                                     label: "Copy prompt", hint: copiedPrompt == message.id ? "Copied" : "Copy prompt") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.text, forType: .string)
+                            copiedPrompt = message.id
+                        }
+                    }
+                    if !aside {
+                        HeaderButton(symbol: "pencil", label: "Edit prompt", hint: "Edit and resend this prompt") {
+                            chat.editPrompt(message.id)
+                        }
+                        .disabled(!chat.canEditPrompt || chat.editingPrompt == message.id)
                     }
                 }
-                if !message.text.isEmpty {
-                    MessageText(content: message.content, hugs: true)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 9)
-                        .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
+                userMessage(message)
             }
-            .padding(.leading, 90)
+            .padding(.leading, 20)
             .frame(maxWidth: .infinity, alignment: .trailing)
         } else {
             Reply(message: message, latest: latest)
+        }
+    }
+
+    private func userMessage(_ message: Chat.Message) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let change = message.change {
+                Text(change)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if message.steered {
+                Label("Steer", systemImage: "arrow.turn.down.right")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Sent while the reply above was being written, and added to it")
+            }
+            if !message.files.isEmpty {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(message.files) { FileChip(file: $0) }
+                }
+            }
+            if !message.text.isEmpty {
+                MessageText(content: message.content, hugs: true)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
         }
     }
 
@@ -400,6 +430,7 @@ struct ChatView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .help(chat.busy ? "Add this to the reply being written" : "Send this now")
+                    .disabled(chat.editingPrompt != nil)
                     Button { chat.removeQueued(message.id) } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                     }
@@ -442,6 +473,19 @@ struct ChatView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
+                if chat.editingPrompt != nil {
+                    HStack(spacing: 8) {
+                        Text("Resending replaces this prompt and everything after it.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Button("Cancel") { chat.cancelPromptEdit() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12, weight: .medium))
+                            .help("Cancel editing (Esc)")
+                    }
+                    .padding(.horizontal, 8)
+                }
                 if !chat.draftFiles.isEmpty { draftFiles }
                 Composer(text: $chat.draft, handle: composerHandle, onFocus: {
                     // AppKit can report this in the middle of a view update.
@@ -454,6 +498,7 @@ struct ChatView: View {
                                      : chat.browsesOpenChat ? "Press Return to keep chatting…"
                                      : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
                                                                                                 : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
+                                     : chat.editingPrompt != nil ? "Edit prompt…"
                                      : chat.canResume ? "Press Return to resume, or write something new…"
                                      : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
                                  // The whole message box is dimmed beside the sidebar.
@@ -536,8 +581,8 @@ struct ChatView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(resumes ? "Resume" : "Send")
-                    .help(resumes ? "Resume the stopped reply (↩)" : "Send (↩)")
+                    .accessibilityLabel(resumes ? "Resume" : chat.editingPrompt != nil ? "Resend prompt" : "Send")
+                    .help(resumes ? "Resume the stopped reply (↩)" : chat.editingPrompt != nil ? "Resend this prompt (↩)" : "Send (↩)")
                     .disabled(!canSend && !resumes)
                 }
             }

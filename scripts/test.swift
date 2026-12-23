@@ -86,6 +86,33 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("keeping none deletes them all", titles().isEmpty && KeptChat.load().isEmpty)
 }
 
+@MainActor func checkPromptEditing() {
+    let original = made("First **prompt**")
+    let kept = KeptChat(id: original.id, model: nil, effort: nil, lines: original.lines + made("Later prompt").lines)
+    let chat = Chat()
+    chat.reopen(kept)
+    let messages = chat.messages
+    guard let first = messages.first else { return expect("the chat reopened", false) }
+    chat.draft = "Unsent draft"
+    chat.editPrompt(first.id)
+    expect("editing opens the original Markdown", chat.editingPrompt == first.id && chat.draft == first.text)
+    expect("starting an edit leaves the conversation in place", chat.messages.map(\.id) == messages.map(\.id))
+    chat.cancelPromptEdit()
+    expect("cancel restores the unsent draft", chat.editingPrompt == nil && chat.draft == "Unsent draft")
+
+    let later = messages[2]
+    chat.editPrompt(later.id)
+    chat.draft = "Changed prompt"
+    chat.send()
+    expect("resending retains only the chat before the edit", chat.messages.map(\.text) == ["First **prompt**", "Fine.", "Changed prompt"])
+    expect("the unsent draft comes back when the edit is sent", chat.editingPrompt == nil && chat.draft == "Unsent draft")
+    // The isolated test home has no T3, so the replacement cannot be dispatched.
+    expect("a failed resend restores the original conversation", wait { !chat.busy } && chat.messages.map(\.id) == messages.map(\.id))
+    expect("the failed edit can be retried", chat.editingPrompt == later.id && chat.draft == "Changed prompt")
+    chat.cancelPromptEdit()
+    expect("cancel after a failed send still restores the unsent draft", chat.draft == "Unsent draft")
+}
+
 // MARK: Settings
 
 @MainActor func checkShortcuts() {
@@ -191,6 +218,7 @@ NSApplication.shared.setActivationPolicy(.accessory)
 do {
     try checkKeptChats()
     checkLimits()
+    checkPromptEditing()
     checkShortcuts()
     checkVersion()
     try checkEarlierName()
