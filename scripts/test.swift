@@ -60,14 +60,26 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("Settings counts what a lower limit deletes", chat.losses(count: 3, hours: 24) == 2 && chat.losses(count: 5, hours: 24) == 0)
     chat.reset()
 
+    chat.draft = "Not sent yet"
+    chat.openSidebar()
+    expect("the sidebar opens on the new chat", chat.browsesNewChat && chat.preview.isEmpty)
+    chat.openBrowsed()
+    expect("Return goes back to it", !chat.browsing && chat.messages.isEmpty && chat.draft == "Not sent yet")
+    chat.draft = ""
+
     chat.openSidebar()
     chat.stepSidebar(1)
-    expect("the sidebar selects the next chat", chat.browsed == chat.recent[1].id)
+    expect("the sidebar selects the last chat", chat.browsed == chat.recent[0].id)
+    chat.stepSidebar(1)
+    expect("then the one before it", chat.browsed == chat.recent[1].id)
     chat.deleteBrowsed()
     expect("and deletes it", titles() == ["Chat 4", "Chat 5", "Chat 3", "Chat 2"], titles())
     expect("then selects the one after it", chat.browsed == chat.recent[1].id)
     chat.openBrowsed()
     expect("Return opens the selected chat", chat.messages.first?.text == "Chat 5" && !chat.browsing)
+    chat.openSidebar()
+    expect("the sidebar opens on a chat that has started", chat.browsesOpenChat)
+    chat.closeSidebar()
     chat.reset()
 
     // There is no T3 here, so this can't be sent.

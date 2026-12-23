@@ -500,7 +500,8 @@ final class Chat: ObservableObject {
 
     func openSidebar() {
         closePicker()
-        select(browsable.first)
+        // An empty chat stays in place, rather than giving way to the last one.
+        if messages.isEmpty, !browsable.isEmpty { selectNewChat() } else { select(browsable.first) }
         findApps()
         browsing = true
     }
@@ -525,8 +526,7 @@ final class Chat: ObservableObject {
         if let chat = rows[(index + step + rows.count) % rows.count] {
             select(chat)
         } else {
-            preview = []
-            browsed = Self.newChat
+            selectNewChat()
         }
     }
 
@@ -554,6 +554,11 @@ final class Chat: ObservableObject {
         // The open chat is already on screen, and a reply may still be arriving in it.
         preview = chat.map { $0.id == current ? [] : Self.messages(in: $0) } ?? []
         browsed = chat?.id
+    }
+
+    private func selectNewChat() {
+        preview = []
+        browsed = Self.newChat
     }
 
     private func save() {
