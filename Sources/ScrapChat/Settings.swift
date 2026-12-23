@@ -215,7 +215,7 @@ struct SettingsView: View {
                        // Beside a button that checks, it would be the same thing twice.
                        reset: updates.state.offersUpdate ? { Task { await updates.check() } } : nil,
                        resetSymbol: "arrow.clockwise", resetHint: "Check for an even newer version", canReset: updates.canCheck) {
-                UpdateButton(chat: chat)
+                UpdateButton(chat: chat).textSelection(.disabled)
             }
             // For bug reports.
             .textSelection(.enabled)

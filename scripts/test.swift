@@ -211,6 +211,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("a check offers a newer release", offered(.idle, finding: 8) == 8 && offered(.current, finding: 6) == nil)
     expect("checking again replaces the release found earlier", offered(.available(release, 7), finding: 8) == 8)
     expect("and one already downloaded", offered(ready, finding: 13) == 13)
+    expect("but not with a withdrawn one", offered(ready, finding: 11) == 11)
     if case .ready = ready.afterFinding(release, version: 12, installed: 6) {} else { expect("the same release stays ready", false) }
     if case .downloading(7) = AppUpdates.State.downloading(7).afterFinding(release, version: 8, installed: 6) {} else {
         expect("a check leaves a running download alone", false)

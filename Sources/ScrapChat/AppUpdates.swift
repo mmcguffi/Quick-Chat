@@ -153,7 +153,7 @@ final class AppUpdates: ObservableObject {
         func afterFinding(_ release: AppRelease, version: Int, installed: Int) -> State {
             switch self {
             case .downloading, .restarting: self
-            case .ready(let update) where version <= update.version: self
+            case .ready(let update) where version == update.version: self
             default: version > installed ? .available(release, version) : .current
             }
         }
@@ -162,6 +162,8 @@ final class AppUpdates: ObservableObject {
     @Published private(set) var state = State.idle
     @Published private(set) var checking = false
     @Published private(set) var problem: String?
+    /// Downloaded earlier, and still there if the newer one that was found since can't be downloaded.
+    private var fallback: PreparedUpdate?
     private var schedule: Task<Void, Never>?
     private var restartPipe: FileHandle?
 
@@ -204,7 +206,14 @@ final class AppUpdates: ObservableObject {
                   let version = release.version else { throw UpdateError.release }
             let installed = AppVersion.number(Bundle.main.infoDictionary ?? [:]) ?? 0
             let next = state.afterFinding(release, version: version, installed: installed)
-            if case .ready(let update) = state, case .available = next { discard(update) }
+            if case .ready(let update) = state {
+                if version > update.version { fallback = update }
+                // Its release was withdrawn.
+                if version < update.version { discard(update) }
+            } else if let update = fallback, version <= update.version {
+                fallback = nil
+                discard(update)
+            }
             state = next
         } catch {
             // A download may have started meanwhile, and has its own problems to report.
@@ -226,9 +235,12 @@ final class AppUpdates: ObservableObject {
             let update = try await Task.detached {
                 try PreparedUpdate.prepare(archive: archive, digest: digest, version: version, identifier: identifier)
             }.value
+            if let fallback { discard(fallback) }
+            fallback = nil
             state = .ready(update)
         } catch {
-            state = .available(release, version)
+            state = fallback.map { .ready($0) } ?? .available(release, version)
+            fallback = nil
             problem = (error as? UpdateError ?? .download).localizedDescription
         }
     }
@@ -246,6 +258,7 @@ final class AppUpdates: ObservableObject {
 
     func cleanUp() {
         if case .ready(let update) = state { discard(update) }
+        if let fallback { discard(fallback) }
     }
 
     private func discard(_ update: PreparedUpdate) {
@@ -256,11 +269,12 @@ final class AppUpdates: ObservableObject {
 // MARK: Views
 
 extension AppUpdates {
-    /// What stands in the way: something that has to happen before restarting, or that went wrong.
+    /// What stands in the way: something that went wrong, or that has to happen before restarting.
     func obstacle(for chat: Chat) -> String? {
         if checking { return nil }
-        if case .ready = state, let block = Self.restartBlock(chat) { return block }
-        if let problem { return problem }
+        var block: String?
+        if case .ready = state { block = Self.restartBlock(chat) }
+        if problem != nil || block != nil { return [problem, block].compactMap { $0 }.joined(separator: " ") }
         #if !arch(arm64)
         if case .available = state { return "Build the update from source on Intel Macs." }
         #endif
