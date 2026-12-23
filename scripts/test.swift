@@ -234,7 +234,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
 
 @MainActor func checkPanel() throws {
     let chat = Chat()
-    chat.reopen(made("Show me **code**", reply: "Here:\n\n```swift\nlet a = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- One\n- Two"))
+    chat.reopen(made("Show me **code**", reply: "Here:\n\n```swift\nlet a = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- One\n- [Two](https://example.com)"))
     let panel = ChatPanel(contentRect: NSRect(x: -6000, y: 300, width: 530, height: 420), styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
     panel.isReleasedWhenClosed = false
@@ -270,16 +270,33 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         expect("the quote preview has a remove button", wait { removeButton() != nil })
         removeButton()?.performClick(nil)
         expect("the remove button clears the quote and keeps the draft", chat.draftQuotes.isEmpty && chat.draft == "Typed text")
+
+        func hit(_ point: NSPoint) -> NSView? { content.hitTest(reply.convert(point, to: nil)) }
+        func pointer(_ point: NSPoint) -> NSCursor {
+            NSCursor.crosshair.set()
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: reply.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                                 windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { return .current }
+            reply.mouseMoved(with: event)
+            return .current
+        }
+        let onText = NSPoint(x: 10, y: 8), afterLine = NSPoint(x: 300, y: 8)
+        expect("text can be highlighted", hit(onText) === reply && pointer(onText) == .iBeam, hit(onText) as Any)
+        let onLink = NSPoint(x: 30, y: reply.bounds.maxY - 12)
+        expect("links show a hand", hit(onLink) === reply && pointer(onLink) == .pointingHand)
+        expect("the room after a line moves the panel", hit(afterLine) is DragView && pointer(afterLine) == .arrow, hit(afterLine) as Any)
+        expect("so does the room after a list item", hit(NSPoint(x: 100, y: reply.bounds.maxY - 12)) is DragView)
+        expect("and the hidden scroll bar", wait { content.hitTest(NSPoint(x: content.bounds.maxX - 6, y: content.bounds.maxY - 60)) is DragView })
     } else {
         expect("the reply has text to select", false)
     }
 
-    func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: modifiers,
+    func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .leftMouseDown) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
                            timestamp: 0, windowNumber: panel.windowNumber, context: nil,
                            eventNumber: 0, clickCount: 1, pressure: 1)!
     }
-    func click(at point: NSPoint) { panel.sendEvent(press(at: point)) }
+    func click(at point: NSPoint) { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { panel.sendEvent(press(at: point, type: type)) } }
 
     // The panel's chat, with another to browse.
     let shown = chat.current, other = made("Another chat", reply: String(repeating: "A long reply.\n\n", count: 60))
@@ -318,7 +335,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the sidebar previews another chat", chat.browsed == other.id && chat.current == shown)
     // These aren't sent to the panel, where they would wait for the mouse.
     let middle = NSPoint(x: panel.frame.width - 100, y: panel.frame.height / 2)
-    expect("Control-click doesn't open it", !content.openBrowsed(with: press(at: middle, .control)) && chat.browsing)
+    expect("Control-click doesn't open it", !content.isBrowsedChat(under: press(at: middle, .control)) && chat.browsing)
     func scroller() -> NSScroller? {
         let view = find(NSScrollView.self, in: content).first { $0.convert($0.bounds, to: nil).contains(middle) }
         view?.scrollerStyle = .legacy
@@ -328,8 +345,19 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("nor does its scroll bar", wait {
         guard let bar = scroller(), bar.bounds.height > 0 else { return false }
         let point = bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: nil)
-        return content.hitTest(point) is NSScroller && !content.openBrowsed(with: press(at: point))
+        return content.hitTest(point) is NSScroller && !content.isBrowsedChat(under: press(at: point))
     } && chat.browsing)
+    // Counts drags instead of starting them, as the mouse isn't down.
+    var drags = 0
+    let performDrag = class_getInstanceMethod(NSWindow.self, #selector(NSWindow.performDrag(with:)))!
+    let count: @convention(block) (NSWindow, NSEvent) -> Void = { _, _ in drags += 1 }
+    let original = method_setImplementation(performDrag, imp_implementationWithBlock(count))
+    let away = NSPoint(x: middle.x - 40, y: middle.y + 10)
+    for (type, point) in [(NSEvent.EventType.leftMouseDown, middle), (.leftMouseDragged, away), (.leftMouseDragged, middle), (.leftMouseUp, away)] {
+        panel.sendEvent(press(at: point, type: type))
+    }
+    method_setImplementation(performDrag, original)
+    expect("dragging it moves the panel and doesn't open it", drags == 1 && chat.browsing && chat.current == shown, drags)
     clickChat()
     expect("a click on that chat opens it", !chat.browsing && chat.current == other.id && chat.messages.first?.text == "Another chat")
     expect("ready for typing", composerIsFocused() && chat.draft == "Typed text")
