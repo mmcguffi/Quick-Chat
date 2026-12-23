@@ -102,6 +102,7 @@ struct SettingsView: View {
     let manageModels: () -> Void
     let reviewProblems: () -> Void
     @ObservedObject private var shortcuts = Shortcuts.shared
+    @ObservedObject private var updates = AppUpdates.shared
     /// A change that would delete chats, waiting for the user's answer.
     @State private var deletion: Deletion?
 
@@ -210,15 +211,12 @@ struct SettingsView: View {
             }
         }
         SettingsCard("Software Update") {
-            HStack(spacing: 16) {
-                Text(AppVersion.text)
-                    .font(.system(size: 13, weight: .medium))
-                    .textSelection(.enabled)
-                Spacer(minLength: 0)
-                UpdateControls(chat: chat)
+            SettingRow(AppVersion.text, [updates.status, updates.obstacle(for: chat)].compactMap { $0 }.joined(separator: " "),
+                       // Beside a button that checks, it would be the same thing twice.
+                       reset: updates.state.offersUpdate && updates.canCheck ? { Task { await updates.check() } } : nil,
+                       resetSymbol: "arrow.clockwise", resetHint: "Check for an even newer version") {
+                UpdateButton(chat: chat)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
     }
 
@@ -391,12 +389,17 @@ private struct SettingRow<Control: View>: View {
     let title: String
     let detail: String
     let reset: (() -> Void)?
+    let resetSymbol: String
+    let resetHint: String
     @ViewBuilder let control: Control
 
-    init(_ title: String, _ detail: String, reset: (() -> Void)? = nil, @ViewBuilder control: () -> Control) {
+    init(_ title: String, _ detail: String, reset: (() -> Void)? = nil, resetSymbol: String = "arrow.counterclockwise",
+         resetHint: String = "Reset to default", @ViewBuilder control: () -> Control) {
         self.title = title
         self.detail = detail
         self.reset = reset
+        self.resetSymbol = resetSymbol
+        self.resetHint = resetHint
         self.control = control()
     }
 
@@ -407,14 +410,14 @@ private struct SettingRow<Control: View>: View {
                     Text(title).font(.system(size: 13, weight: .medium))
                     if let reset {
                         Button(action: reset) {
-                            Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold))
+                            Image(systemName: resetSymbol).font(.system(size: 10, weight: .semibold))
                                 .frame(width: 18, height: 16)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help("Reset to default")
-                        .accessibilityLabel("Reset \(title)")
+                        .help(resetHint)
+                        .accessibilityLabel("\(resetHint), \(title)")
                     }
                 }
                 .frame(height: 16)

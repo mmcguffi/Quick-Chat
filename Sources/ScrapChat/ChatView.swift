@@ -6,6 +6,9 @@ struct ChatView: View {
     @ObservedObject var chat: Chat
     /// Hints show the user's own shortcuts.
     @ObservedObject private var shortcuts = Shortcuts.shared
+    @ObservedObject private var updates = AppUpdates.shared
+    /// The update icon in the sidebar was clicked.
+    @State private var showingUpdate = false
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
@@ -72,7 +75,10 @@ struct ChatView: View {
         }
         .onChange(of: chat.onModelButton) { if chat.onModelButton { Self.panel?.makeFirstResponder(nil) } }
         .onChange(of: chat.picking) { claimFocus() }
-        .onChange(of: chat.browsing) { claimFocus() }
+        .onChange(of: chat.browsing) {
+            showingUpdate = false
+            claimFocus()
+        }
         .onChange(of: searching) { if searching { selection = nil } }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
@@ -153,9 +159,10 @@ struct ChatView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
+                // The buttons leave no room for more, and the hint below says when there are none.
+                Text("Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 4)
-                UpdateHeaderButton(chat: chat)
+                updateButton
                 HeaderButton(symbol: "gearshape", label: "Settings",
                              hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
                 HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
@@ -164,6 +171,12 @@ struct ChatView: View {
             .padding(.leading, 18)
             .padding(.trailing, 8)
             .padding(.top, 8)
+            if showingUpdate, updates.state.offersUpdate || updates.obstacle(for: chat) != nil {
+                SidebarUpdate(chat: chat)
+                    .padding(.leading, 18)
+                    .padding(.trailing, 8)
+                    .padding(.top, 2)
+            }
             if !chat.browsable.isEmpty { recentList }
             Text(keepingHint)
                 .font(.system(size: 11))
@@ -194,6 +207,22 @@ struct ChatView: View {
         .frame(width: Self.sidebarWidth - 1)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color.black.opacity(0.12))
+    }
+
+    /// Checks for an update until there is one, then shows it.
+    @ViewBuilder private var updateButton: some View {
+        if updates.state.offersUpdate {
+            HeaderButton(symbol: "arrow.down.circle", label: "App Update", hint: updates.status) { showingUpdate.toggle() }
+        } else {
+            HeaderButton(symbol: "arrow.clockwise", label: "Check for Updates",
+                         hint: updates.state.isCurrent ? "You’re up to date. Check again" : "Check for updates",
+                         spinning: updates.checking) {
+                // Whatever it finds should show.
+                showingUpdate = true
+                Task { await updates.check() }
+            }
+            .disabled(!updates.canCheck)
+        }
     }
 
     private func sidebarAction(_ title: String, keys: String, action: @escaping () -> Void) -> some View {
@@ -905,42 +934,25 @@ private struct QuoteActionButton: NSViewRepresentable {
     }
 }
 
-private struct UpdateHeaderButton: View {
-    let chat: Chat
-    @ObservedObject private var updates = AppUpdates.shared
-    @State private var showingOptions = false
-
-    var body: some View {
-        if updates.state.showsUpdate {
-            HeaderButton(symbol: "arrow.down.to.line", label: "App Update", hint: "Show app update options") {
-                showingOptions.toggle()
-            }
-            .popover(isPresented: $showingOptions, arrowEdge: .top) {
-                UpdateControls(chat: chat)
-                    .frame(width: 220, alignment: .leading)
-                    .padding(12)
-            }
-            .onDisappear { showingOptions = false }
-        }
-    }
-}
-
 /// An icon at the top of the sidebar.
 private struct HeaderButton: View {
     let symbol: String
     let label: String
     let hint: String
+    var spinning = false
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 26)
-                .background(Color.primary.opacity(hovered ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(Rectangle())
+            Group {
+                if symbol == "arrow.clockwise" { SpinningArrow(spinning: spinning) } else { Image(systemName: symbol) }
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 26)
+            .background(Color.primary.opacity(hovered ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
