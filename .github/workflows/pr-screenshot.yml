@@ -1,0 +1,72 @@
+name: PR screenshot
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: pr-screenshot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot:
+    name: Screenshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the PR description for an embedded screenshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          gh api --method POST markdown -F "text=@$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr-body.html"
+          python3 - "$RUNNER_TEMP/pr-body.html" <<'PY'
+          import sys
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+
+
+          class Images(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.sources = set()
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "img":
+                      src = dict(attrs).get("src")
+                      if src:
+                          self.sources.add(src)
+
+
+          def is_screenshot(src):
+              try:
+                  url = urlsplit(src)
+                  if url.scheme != "https" or not (
+                      url.netloc == "raw.githubusercontent.com"
+                      or (url.netloc == "github.com" and url.path.startswith("/user-attachments/assets/"))
+                  ):
+                      return False
+
+                  request = Request(src, headers={"Range": "bytes=0-11"})
+                  with urlopen(request, timeout=8) as response:
+                      header = response.read(12)
+                      return (
+                          header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+                          or (header.startswith(b"RIFF") and header[8:12] == b"WEBP")
+                      )
+              except (OSError, ValueError):
+                  return False
+
+
+          images = Images()
+          with open(sys.argv[1], encoding="utf-8") as description:
+              images.feed(description.read())
+          if not any(is_screenshot(src) for src in images.sources):
+              sys.exit("Embed a PNG, JPEG, or WebP screenshot in the PR description. Drag it into GitHub or embed its raw GitHub URL.")
+          PY

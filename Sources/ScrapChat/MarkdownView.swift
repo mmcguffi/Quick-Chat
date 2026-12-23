@@ -426,7 +426,8 @@ struct CopyButton: View {
     @State private var copied = false
 
     var body: some View {
-        Button {
+        let title = copied ? "Copied" : label
+        MessageActionButton(symbol: copied ? "checkmark" : "square.on.square", label: title, hint: title) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copied = true
@@ -434,16 +435,46 @@ struct CopyButton: View {
                 try? await Task.sleep(for: .seconds(1.5))
                 copied = false
             }
-        } label: {
-            Image(systemName: copied ? "checkmark" : "square.on.square")
+        }
+    }
+}
+
+struct MessageActionButton: View {
+    let symbol: String
+    let label: String
+    let hint: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        if #available(macOS 15, *) {
+            button.pointerStyle(enabled ? .link : nil)
+        } else {
+            button
+                .onChange(of: hovered && enabled) {
+                    (hovered && enabled ? NSCursor.pointingHand : NSCursor.arrow).set()
+                }
+                .onDisappear {
+                    if hovered && enabled { NSCursor.arrow.set() }
+                }
+        }
+    }
+
+    private var button: some View {
+        let highlighted = hovered && enabled
+        return Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(highlighted ? .primary : .secondary)
                 .frame(width: 24, height: 22)
+                .background(Color.primary.opacity(highlighted ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Copied" : label)
-        .help(copied ? "Copied" : label)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(label)
+        .help(hint)
     }
 }
 
