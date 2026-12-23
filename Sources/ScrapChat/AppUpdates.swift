@@ -139,11 +139,13 @@ final class AppUpdates: ObservableObject {
     static let shared = AppUpdates()
 
     enum State {
-        case idle, current, available(AppRelease, Int), downloading(Int), ready(PreparedUpdate), restarting
+        case idle, current, available(AppRelease, Int), downloading, ready(PreparedUpdate), restarting
     }
 
     @Published private(set) var state = State.idle
     @Published private(set) var checking = false
+    /// How much of the download is here, from 0 to 1.
+    @Published private(set) var progress = 0.0
     @Published private(set) var problem: String?
     private var schedule: Task<Void, Never>?
     private var restartPipe: FileHandle?
@@ -158,64 +160,59 @@ final class AppUpdates: ObservableObject {
         }
     }
 
-    /// Nothing can be started until this is over.
-    var busy: Bool {
-        switch state {
-        case .downloading, .restarting: true
-        default: checking
-        }
-    }
-
     func check() async {
+        switch state {
         // One that is ready only needs a restart.
-        if case .ready = state { return }
-        guard !busy else { return }
+        case .downloading, .ready, .restarting: return
+        default: if checking { return }
+        }
         checking = true
         problem = nil
         // Long enough to see that it did something, even if nothing changed.
         async let pause: Void? = try? Task.sleep(for: .seconds(0.6))
-        await findLatest()
+        let found = try? await Self.latest()
+        // A download that started meanwhile has looked for itself.
+        switch state {
+        case .idle, .current, .available:
+            if let (release, version) = found {
+                state = version > Self.installed ? .available(release, version) : .current
+            } else {
+                problem = UpdateError.release.localizedDescription
+            }
+        default: break
+        }
         await pause
         checking = false
     }
 
-    private func findLatest() async {
-        do {
-            var request = URLRequest(url: AppRelease.latest, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let release = try? JSONDecoder().decode(AppRelease.self, from: data),
-                  let version = release.version else { throw UpdateError.release }
-            let installed = AppVersion.number(Bundle.main.infoDictionary ?? [:]) ?? 0
-            state = version > installed ? .available(release, version) : .current
-        } catch {
-            problem = UpdateError.release.localizedDescription
-        }
+    private static var installed: Int { AppVersion.number(Bundle.main.infoDictionary ?? [:]) ?? 0 }
+
+    private static func latest() async throws -> (AppRelease, Int) {
+        var request = URLRequest(url: AppRelease.latest, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let release = try? JSONDecoder().decode(AppRelease.self, from: data),
+              let version = release.version else { throw UpdateError.release }
+        return (release, version)
     }
 
     /// Downloads the newest version there is now, which can be newer than the one found earlier.
-    func downloadLatest() async {
-        guard case .available = state, !busy else { return }
+    func download() async {
+        guard case .available(var release, var version) = state else { return }
         #if arch(arm64)
-        await check()
-        guard problem == nil, case .available(let release, let version) = state else { return }
-        await download(release, version: version)
-        #else
-        NSWorkspace.shared.open(AppRelease.releases)
-        #endif
-    }
-
-    private func download(_ release: AppRelease, version: Int) async {
-        state = .downloading(version)
+        state = .downloading
+        progress = 0
         problem = nil
         do {
+            // Nothing says so, as it only matters that the right one arrives. Without an answer, the one found earlier will do.
+            if let newest = try? await Self.latest() { (release, version) = newest }
+            guard version > Self.installed else { return state = .current }
             let (url, digest) = try release.archive(for: version)
             guard let identifier = Bundle.main.bundleIdentifier else { throw UpdateError.bundle }
-            let (archive, response) = try await URLSession.shared.download(from: url)
+            let archive = try await fetch(url)
             defer { try? FileManager.default.removeItem(at: archive) }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError.download }
-            let update = try await Task.detached {
+            let update = try await Task.detached { [version] in
                 try PreparedUpdate.prepare(archive: archive, digest: digest, version: version, identifier: identifier)
             }.value
             state = .ready(update)
@@ -223,6 +220,34 @@ final class AppUpdates: ObservableObject {
             state = .available(release, version)
             problem = (error as? UpdateError ?? .download).localizedDescription
         }
+        #else
+        NSWorkspace.shared.open(AppRelease.releases)
+        #endif
+    }
+
+    /// Downloads to a file, keeping `progress` up to date. The async version of this doesn't report any.
+    private func fetch(_ url: URL) async throws -> URL {
+        let place = FileManager.default.temporaryDirectory.appending(path: "scrap-chat-download-\(UUID().uuidString).zip")
+        var watching: Task<Void, Never>?
+        defer { watching?.cancel() }
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            let task = URLSession.shared.downloadTask(with: url) { file, response, error in
+                done.resume(with: Result {
+                    guard let file, (response as? HTTPURLResponse)?.statusCode == 200 else { throw error ?? UpdateError.download }
+                    // It is deleted as soon as this returns.
+                    try FileManager.default.moveItem(at: file, to: place)
+                })
+            }
+            watching = Task {
+                while !Task.isCancelled {
+                    progress = max(progress, task.progress.fractionCompleted)
+                    try? await Task.sleep(for: .seconds(0.05))
+                }
+            }
+            task.resume()
+        }
+        progress = 1
+        return place
     }
 
     func restart(ending chat: Chat) {
@@ -258,9 +283,10 @@ extension AppUpdates {
 
     /// Where things stand, or what is in the way.
     func status(for chat: Chat) -> String {
-        if checking { return "Checking for updates…" }
         if let problem { return problem }
         switch state {
+        // Looking again for one that is newer than the known one stays quiet.
+        case .idle where checking, .current where checking: return "Checking for updates…"
         case .idle: return "Checks when scrap chat opens and once a day."
         case .current: return "You’re up to date."
         case .available(_, let version):
@@ -269,7 +295,7 @@ extension AppUpdates {
             #else
             return "Version \(version) is available. Build it from source on Intel Macs."
             #endif
-        case .downloading(let version): return "Downloading version \(version)…"
+        case .downloading: return "Downloading the update…"
         case .ready(let update): return Self.restartBlock(chat) ?? "Version \(update.version) is ready. Restart to use it."
         case .restarting: return "Restarting…"
         }
@@ -284,12 +310,18 @@ struct UpdateButton: View {
     var body: some View {
         switch updates.state {
         case .idle, .current:
-            Button("Check for Updates") { Task { await updates.check() } }.disabled(updates.busy)
-        case .available, .downloading:
-            Button("Update") { Task { await updates.downloadLatest() } }.disabled(updates.busy)
-        case .ready, .restarting:
-            Button("Restart to Update") { updates.restart(ending: chat) }
-                .disabled(updates.busy || AppUpdates.restartBlock(chat) != nil)
+            Button("Check for Updates") { Task { await updates.check() } }.disabled(updates.checking)
+        case .available:
+            Button("Update") { Task { await updates.download() } }
+        case .downloading:
+            ProgressView(value: updates.progress)
+                .frame(width: 120)
+                .animation(.linear(duration: 0.15), value: updates.progress)
+                .accessibilityLabel("Downloading")
+        case .ready:
+            Button("Restart to Update") { updates.restart(ending: chat) }.disabled(AppUpdates.restartBlock(chat) != nil)
+        case .restarting:
+            Button("Restart to Update") {}.disabled(true)
         }
     }
 }
@@ -302,32 +334,61 @@ struct SidebarUpdateButton: View {
     @ObservedObject private var updates = AppUpdates.shared
 
     var body: some View {
-        if case .ready = updates.state {
+        switch updates.state {
+        case .idle, .current:
+            if updates.checking {
+                // The angle comes from the clock, as a repeating animation can keep going after it should stop.
+                TimelineView(.animation) { time in
+                    HeaderIcon(symbol: "arrow.clockwise")
+                        .rotationEffect(.degrees(time.date.timeIntervalSinceReferenceDate.remainder(dividingBy: 0.8) * 450))
+                }
+                .accessibilityLabel("Checking for Updates")
+                .help("Checking for updates…")
+            } else {
+                HeaderButton(symbol: "arrow.clockwise", label: "Check for Updates", hint: "Check for updates") {
+                    used()
+                    Task { await updates.check() }
+                }
+            }
+        case .available:
+            HeaderButton(symbol: "arrow.down.circle", label: "Update", hint: "Download the update") {
+                used()
+                Task { await updates.download() }
+            }
+        case .downloading:
+            DownloadRing(progress: updates.progress)
+                .help("Downloading the update…")
+        case .ready, .restarting:
             Button("Restart") {
                 used()
                 updates.restart(ending: chat)
             }
             .buttonStyle(RestartPill())
-            .help(updates.status(for: chat))
-        } else if updates.busy {
-            // The angle comes from the clock, as a repeating animation can keep going after it should stop.
-            TimelineView(.animation) { time in
-                HeaderIcon(symbol: "arrow.clockwise")
-                    .rotationEffect(.degrees(time.date.timeIntervalSinceReferenceDate.remainder(dividingBy: 0.8) * 450))
-            }
-            .accessibilityLabel(updates.status(for: chat))
-            .help(updates.status(for: chat))
-        } else if case .available = updates.state {
-            HeaderButton(symbol: "arrow.down.circle", label: "Update", hint: "Download the newest version") {
-                used()
-                Task { await updates.downloadLatest() }
-            }
-        } else {
-            HeaderButton(symbol: "arrow.clockwise", label: "Check for Updates", hint: "Check for updates") {
-                used()
-                Task { await updates.check() }
-            }
+            .help("Restart to use the new version")
         }
+    }
+}
+
+/// The download icon, with its circle filling up.
+private struct DownloadRing: View {
+    let progress: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.22), lineWidth: 2)
+            Circle()
+                // A start is visible right away.
+                .trim(from: 0, to: max(0.06, progress))
+                .stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.15), value: progress)
+            Image(systemName: "arrow.down").font(.system(size: 7, weight: .bold))
+        }
+        .frame(width: 14, height: 14)
+        .frame(width: 30, height: 26)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Downloading")
+        .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
     }
 }
 
