@@ -55,10 +55,13 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     for number in 1...6 { chat.reopen(made("Chat \(number)")); chat.reset() }
     expect("five are kept", titles() == ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"], titles())
     chat.reopen(chat.recent[2])
-    expect("the open chat is one of the five", titles() == ["Chat 4", "Chat 6", "Chat 5", "Chat 3", "Chat 2"], titles())
-    expect("on disk too", KeptChat.load().count == 5)
+    expect("the open chat is one of the five and stays in its place",
+           titles() == ["Chat 6", "Chat 5", "Chat 4", "Chat 3", "Chat 2"] && chat.browsable[2].id == chat.current, titles())
+    expect("on disk too", KeptChat.load().map(\.title) == titles())
+    let sent = chat.browsable[2].lastSent
     expect("Settings counts what a lower limit deletes", chat.losses(count: 3, hours: 24) == 2 && chat.losses(count: 5, hours: 24) == 0)
     chat.reset()
+    expect("closing it doesn't move it either", titles()[2] == "Chat 4" && chat.recent[2].lastSent == sent, titles())
 
     chat.draft = "Not sent yet"
     chat.openSidebar()
@@ -73,12 +76,28 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.stepSidebar(1)
     expect("then the one before it", chat.browsed == chat.recent[1].id)
     chat.deleteBrowsed()
-    expect("and deletes it", titles() == ["Chat 4", "Chat 5", "Chat 3", "Chat 2"], titles())
+    expect("and deletes it", titles() == ["Chat 6", "Chat 4", "Chat 3", "Chat 2"], titles())
     expect("then selects the one after it", chat.browsed == chat.recent[1].id)
     chat.openBrowsed()
-    expect("Return opens the selected chat", chat.messages.first?.text == "Chat 5" && !chat.browsing)
+    expect("Return opens the selected chat", chat.messages.first?.text == "Chat 4" && !chat.browsing)
     chat.openSidebar()
     expect("the sidebar opens on a chat that has started", chat.browsesOpenChat)
+    chat.stepSidebar(1)
+    expect("and moves on from its place", chat.browsed == chat.browsable[2].id)
+    chat.closeSidebar()
+    let unsent = chat.browsable[1].lastSent
+    chat.draft = "More"
+    chat.send()
+    expect("sending a message moves its chat to the top", titles() == ["Chat 4", "Chat 6", "Chat 3", "Chat 2"], titles())
+    expect("one that fails to send puts it back",
+           wait { !chat.busy } && titles() == ["Chat 6", "Chat 4", "Chat 3", "Chat 2"] && KeptChat.load().map(\.title) == titles(), titles())
+    expect("along with its time", KeptChat.load()[1].lastSent == unsent)
+    chat.send()
+    chat.openSidebar()
+    chat.stepSidebar(1)
+    chat.deleteBrowsed()
+    expect("another can be deleted meanwhile", chat.busy && titles() == ["Chat 4", "Chat 3", "Chat 2"], titles())
+    expect("and it still goes back above the same chats", wait { !chat.busy } && titles() == ["Chat 4", "Chat 3", "Chat 2"], titles())
     chat.closeSidebar()
     chat.reset()
 
@@ -202,10 +221,11 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
            release.version == 12 && url.path == "/mmcguffi/scrap-chat/releases/download/v12/scrap-chat-12.zip" && checksum == digest)
     expect("an asset for another version is rejected", (try? release.archive(for: 13)) == nil)
 
-    let hidden: [AppUpdates.State] = [.idle, .checking(hadUpdate: false), .current]
-    expect("the sidebar update icon is hidden until a new release is known", hidden.allSatisfy { !$0.showsUpdate })
-    let visible: [AppUpdates.State] = [.available(release, 12), .checking(hadUpdate: true), .downloading]
-    expect("the sidebar update icon stays visible while rechecking or downloading", visible.allSatisfy(\.showsUpdate))
+    let chat = Chat()
+    expect("an update can restart an empty chat", AppUpdates.restartBlock(chat) == nil)
+    chat.draft = "Unsent"
+    expect("but not one with a draft", AppUpdates.restartBlock(chat) != nil)
+    chat.draft = ""
 
     let unsignedAsset = Data("""
         {"tag_name":"v13","assets":[{"name":"scrap-chat-13.zip","digest":null}]}
@@ -234,7 +254,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
 
 @MainActor func checkPanel() throws {
     let chat = Chat()
-    chat.reopen(made("Show me **code**", reply: "Here:\n\n```swift\nlet a = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- One\n- Two"))
+    chat.reopen(made("Show me **code**", reply: "Here:\n\n```swift\nlet a = 1\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n- One\n- [Two](https://example.com)"))
     let panel = ChatPanel(contentRect: NSRect(x: -6000, y: 300, width: 530, height: 420), styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
     panel.isReleasedWhenClosed = false
@@ -270,16 +290,63 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         expect("the quote preview has a remove button", wait { removeButton() != nil })
         removeButton()?.performClick(nil)
         expect("the remove button clears the quote and keeps the draft", chat.draftQuotes.isEmpty && chat.draft == "Typed text")
+
+        func hit(_ point: NSPoint) -> NSView? { content.hitTest(reply.convert(point, to: nil)) }
+        func pointer(_ point: NSPoint) -> NSCursor {
+            NSCursor.crosshair.set()
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: reply.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                                                 windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { return .current }
+            reply.mouseMoved(with: event)
+            return .current
+        }
+        let onText = NSPoint(x: 10, y: 8), afterLine = NSPoint(x: 300, y: 8)
+        expect("text can be highlighted", hit(onText) === reply && pointer(onText) == .iBeam, hit(onText) as Any)
+        let onLink = NSPoint(x: 30, y: reply.bounds.maxY - 12)
+        expect("links show a hand", hit(onLink) === reply && pointer(onLink) == .pointingHand)
+        expect("the room after a line moves the panel", hit(afterLine) is DragView && pointer(afterLine) == .arrow, hit(afterLine) as Any)
+        expect("so does the room after a list item", hit(NSPoint(x: 100, y: reply.bounds.maxY - 12)) is DragView)
+        let edge = content.bounds.maxX, height = content.bounds.maxY - 60
+        expect("and the hidden scroll bar", wait { content.hitTest(NSPoint(x: edge - 6, y: height)) is DragView })
+        expect("the edge still resizes the panel", !(content.hitTest(NSPoint(x: edge - 1, y: height)) is DragView))
+
+        func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags, type: NSEvent.EventType = .leftMouseDown) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let beside = reply.convert(afterLine, to: nil), strip = NSPoint(x: edge - 6, y: height)
+        content.menu = NSMenu(title: "scrap chat")
+        expect("Control-click beside text opens the text's menu", hit(afterLine)?.menu(for: press(at: beside, .control)) != nil)
+        expect("and elsewhere the panel's", content.hitTest(strip)?.menu(for: press(at: strip, .control)) === content.menu)
+        content.menu = nil
+
+        // Removing the quote gives the keyboard back to the message box.
+        expect("the composer has the keyboard", wait { panel.firstResponder is ComposerView })
+        expect("the reply can be highlighted again", panel.makeFirstResponder(reply))
+        reply.setSelectedRange(NSRange(location: 0, length: 2))
+        // Highlighting follows the mouse until it comes up.
+        NSApp.postEvent(press(at: beside, .shift, type: .leftMouseUp), atStart: false)
+        hit(afterLine)?.mouseDown(with: press(at: beside, .shift))
+        expect("Shift-click after a line highlights up to there", reply.highlighted == "Here:", reply.selectedRange())
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
+        expect("the Quote button is back", wait { quoteButton() != nil })
+        if let button = quoteButton() {
+            let center = reply.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+            expect("text under the Quote button leaves its pointer alone", pointer(center) == .crosshair)
+        }
+        reply.setSelectedRange(NSRange(location: 0, length: 0))
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
+        expect("and it goes away with the highlighting", wait { quoteButton() == nil })
     } else {
         expect("the reply has text to select", false)
     }
 
-    func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: modifiers,
+    func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .leftMouseDown) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
                            timestamp: 0, windowNumber: panel.windowNumber, context: nil,
                            eventNumber: 0, clickCount: 1, pressure: 1)!
     }
-    func click(at point: NSPoint) { panel.sendEvent(press(at: point)) }
+    func click(at point: NSPoint) { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { panel.sendEvent(press(at: point, type: type)) } }
 
     // The panel's chat, with another to browse.
     let shown = chat.current, other = made("Another chat", reply: String(repeating: "A long reply.\n\n", count: 60))
@@ -314,11 +381,11 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the open chat and draft are ready to continue", chat.current == shown && chat.messages.count == 2 && chat.draft == "Typed text")
 
     chat.openSidebar()
-    chat.stepSidebar(1)
+    chat.stepSidebar(-1)
     expect("the sidebar previews another chat", chat.browsed == other.id && chat.current == shown)
     // These aren't sent to the panel, where they would wait for the mouse.
     let middle = NSPoint(x: panel.frame.width - 100, y: panel.frame.height / 2)
-    expect("Control-click doesn't open it", !content.openBrowsed(with: press(at: middle, .control)) && chat.browsing)
+    expect("Control-click doesn't open it", !content.isBrowsedChat(under: press(at: middle, .control)) && chat.browsing)
     func scroller() -> NSScroller? {
         let view = find(NSScrollView.self, in: content).first { $0.convert($0.bounds, to: nil).contains(middle) }
         view?.scrollerStyle = .legacy
@@ -328,8 +395,19 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("nor does its scroll bar", wait {
         guard let bar = scroller(), bar.bounds.height > 0 else { return false }
         let point = bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: nil)
-        return content.hitTest(point) is NSScroller && !content.openBrowsed(with: press(at: point))
+        return content.hitTest(point) is NSScroller && !content.isBrowsedChat(under: press(at: point))
     } && chat.browsing)
+    // Counts drags instead of starting them, as the mouse isn't down.
+    var drags = 0
+    let performDrag = class_getInstanceMethod(NSWindow.self, #selector(NSWindow.performDrag(with:)))!
+    let count: @convention(block) (NSWindow, NSEvent) -> Void = { _, _ in drags += 1 }
+    let original = method_setImplementation(performDrag, imp_implementationWithBlock(count))
+    let away = NSPoint(x: middle.x - 40, y: middle.y + 10)
+    for (type, point) in [(NSEvent.EventType.leftMouseDown, middle), (.leftMouseDragged, away), (.leftMouseDragged, middle), (.leftMouseUp, away)] {
+        panel.sendEvent(press(at: point, type: type))
+    }
+    method_setImplementation(performDrag, original)
+    expect("dragging it moves the panel and doesn't open it", drags == 1 && chat.browsing && chat.current == shown, drags)
     clickChat()
     expect("a click on that chat opens it", !chat.browsing && chat.current == other.id && chat.messages.first?.text == "Another chat")
     expect("ready for typing", composerIsFocused() && chat.draft == "Typed text")
@@ -344,7 +422,7 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.reopen(kept)
     chat.editPrompt(chat.messages[0].id)
     chat.openSidebar()
-    chat.stepSidebar(1)
+    chat.stepSidebar(-1)
     clickChat()
     expect("a click goes back to a prompt being edited", !chat.browsing && chat.current == shown && chat.editingPrompt != nil)
     chat.cancelPromptEdit()
@@ -455,6 +533,34 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the sidebar keeps the chat area as wide", wait { minimum().width == compact.width + ChatView.sidebarWidth }, sizing())
     chat.closeSidebar()
     expect("closing the sidebar restores the chat width limit", wait { minimum().width == compact.width }, sizing())
+
+    // The keys that open the sidebar close it on the chat they moved to.
+    chat.keepCount = 5
+    let first = chat.current, second = made("Another chat")
+    chat.reopen(second)
+    chat.draft = "Typed text"
+    func toggle() { _ = panel.perform?(.browse, false) }
+    func press(_ key: Int) { _ = panel.navigate?(key, false, false) }
+    toggle()
+    toggle()
+    expect("closing the sidebar right away stays in the open chat", !chat.browsing && chat.current == second.id)
+    toggle()
+    press(kVK_DownArrow)
+    expect("the arrows select another chat", chat.browsing && chat.browsed == first && chat.current == second.id)
+    toggle()
+    expect("closing the sidebar opens it and keeps the draft", !chat.browsing && chat.current == first && chat.draft == "Typed text")
+    toggle()
+    press(kVK_Tab)
+    toggle()
+    expect("closing it on New Chat starts one", !chat.browsing && chat.messages.isEmpty && chat.draft == "Typed text")
+    expect("without losing or moving the others", chat.recent.map(\.id) == [second.id, first], chat.recent.map(\.title))
+    chat.reopen(chat.recent[0])
+    chat.editPrompt(chat.messages[0].id)
+    toggle()
+    press(kVK_DownArrow)
+    toggle()
+    expect("closing it goes back to a prompt being edited", !chat.browsing && chat.current == second.id && chat.editingPrompt != nil)
+    chat.cancelPromptEdit()
 }
 
 guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],

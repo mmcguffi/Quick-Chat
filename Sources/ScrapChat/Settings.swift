@@ -102,6 +102,7 @@ struct SettingsView: View {
     let manageModels: () -> Void
     let reviewProblems: () -> Void
     @ObservedObject private var shortcuts = Shortcuts.shared
+    @ObservedObject private var updates = AppUpdates.shared
     /// A change that would delete chats, waiting for the user's answer.
     @State private var deletion: Deletion?
 
@@ -210,15 +211,9 @@ struct SettingsView: View {
             }
         }
         SettingsCard("Software Update") {
-            HStack(spacing: 16) {
-                Text(AppVersion.text)
-                    .font(.system(size: 13, weight: .medium))
-                    .textSelection(.enabled)
-                Spacer(minLength: 0)
-                UpdateControls(chat: chat)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            SettingRow(AppVersion.text, updates.status(for: chat)) { UpdateButton(chat: chat).textSelection(.disabled) }
+                // For bug reports.
+                .textSelection(.enabled)
         }
     }
 
