@@ -444,16 +444,35 @@ struct MessageActionButton: View {
     let label: String
     let hint: String
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
+        if #available(macOS 15, *) {
+            button.pointerStyle(enabled ? .link : nil)
+        } else {
+            button
+                .onChange(of: hovered && enabled) {
+                    (hovered && enabled ? NSCursor.pointingHand : NSCursor.arrow).set()
+                }
+                .onDisappear {
+                    if hovered && enabled { NSCursor.arrow.set() }
+                }
+        }
+    }
+
+    private var button: some View {
+        let highlighted = hovered && enabled
+        return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(highlighted ? .primary : .secondary)
                 .frame(width: 24, height: 22)
+                .background(Color.primary.opacity(highlighted ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
         .accessibilityLabel(label)
         .help(hint)
     }

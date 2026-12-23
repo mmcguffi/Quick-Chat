@@ -1009,10 +1009,10 @@ private struct Prompt: View {
     @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
+        VStack(alignment: .trailing, spacing: 3) {
             content
             if !message.text.isEmpty || edit != nil {
-                HStack(spacing: 4) {
+                HStack(spacing: 1) {
                     if !message.text.isEmpty {
                         CopyButton(text: message.text, label: "Copy prompt")
                     }
@@ -1021,7 +1021,7 @@ private struct Prompt: View {
                             .disabled(!canEdit)
                     }
                 }
-                .padding(.trailing, -6)
+                .padding(.trailing, 4)
                 .opacity(latest || hovered ? 1 : 0)
                 .allowsHitTesting(latest || hovered)
             }
