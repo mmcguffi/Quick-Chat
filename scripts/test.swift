@@ -271,6 +271,11 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the composer waits while browsing", wait { find(ComposerView.self, in: content).first?.isEditable == false })
     click(at: NSPoint(x: ChatView.sidebarWidth - 0.5, y: panel.frame.height / 2))
     expect("a click on the sidebar divider keeps it open", chat.browsing)
+    // It stops being editable before it has moved beside the sidebar. Until then, its middle can be over the sidebar.
+    expect("the composer moves beside the sidebar", wait {
+        guard let composer = find(ComposerView.self, in: content).first else { return false }
+        return composer.convert(composer.bounds, to: nil).minX >= ChatView.sidebarWidth
+    })
     if let composer = find(ComposerView.self, in: content).first {
         click(at: composer.convert(NSPoint(x: composer.bounds.midX, y: composer.bounds.midY), to: nil))
     }
