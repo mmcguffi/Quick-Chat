@@ -92,6 +92,13 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("one that fails to send puts it back",
            wait { !chat.busy } && titles() == ["Chat 6", "Chat 4", "Chat 3", "Chat 2"] && KeptChat.load().map(\.title) == titles(), titles())
     expect("along with its time", KeptChat.load()[1].lastSent == unsent)
+    chat.send()
+    chat.openSidebar()
+    chat.stepSidebar(1)
+    chat.deleteBrowsed()
+    expect("another can be deleted meanwhile", chat.busy && titles() == ["Chat 4", "Chat 3", "Chat 2"], titles())
+    expect("and it still goes back above the same chats", wait { !chat.busy } && titles() == ["Chat 4", "Chat 3", "Chat 2"], titles())
+    chat.closeSidebar()
     chat.reset()
 
     // There is no T3 here, so this can't be sent.

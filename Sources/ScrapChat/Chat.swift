@@ -588,12 +588,14 @@ final class Chat: ObservableObject {
         trim()
     }
 
-    /// Sending a message is what moves a chat, to the top. One that fails puts it back.
-    private func moveOpenChat(to place: Int, sent: Date?) {
+    /// Sending a message is what moves a chat, to the top. One that fails puts it back above those that were below it.
+    private func moveOpenChat(above others: [KeptChat.ID]? = nil, sent: Date?) {
         guard let index = kept.firstIndex(where: { $0.id == current }) else { return }
         var chat = kept.remove(at: index)
         chat.lastSent = sent
-        kept.insert(chat, at: min(place, kept.count))
+        // Some of them can be gone by now.
+        let place = others.map { others in kept.firstIndex { others.contains($0.id) } ?? kept.endIndex } ?? 0
+        kept.insert(chat, at: place)
     }
 
     /// The open chat's week starts when it closes.
@@ -958,11 +960,13 @@ final class Chat: ObservableObject {
         messages.append(message)
         steers.append(message.id)
         save()
+        let steered = current
         Task {
             do {
                 try session.share(sharedFiles)
                 try await session.steer(text + SharedFile.note(files, at: session.location), to: lastUsed ?? choice)
-                moveOpenChat(to: 0, sent: .now)
+                // The reply can end first, and another chat be opened.
+                if current == steered { moveOpenChat(sent: .now) }
             } catch {
                 messages.removeAll { $0.id == message.id }
                 steers.removeAll { $0 == message.id }
@@ -979,6 +983,7 @@ final class Chat: ObservableObject {
                        replacing index: Int? = nil, restoring unsent: Draft? = nil) {
         let choice = choice
         let previous = lastUsed
+        let before = messages.count
         let started = Date()
         let edit = promptEdit
         let revision = edit.map { _ in currentDraft }
@@ -1002,8 +1007,8 @@ final class Chat: ObservableObject {
         else if stopped == nil { messages.append(asked) }
         steers = [asked.id]
         lastUsed = choice
-        let place = place, lastSent = kept.first { $0.id == current }?.lastSent
-        moveOpenChat(to: 0, sent: .now)
+        let below = kept.dropFirst(place + 1).map(\.id), lastSent = kept.first { $0.id == current }?.lastSent
+        moveOpenChat(sent: .now)
         if edit == nil { save() }
         busy = true
         Task {
@@ -1104,7 +1109,8 @@ final class Chat: ObservableObject {
                     messages.removeAll { $0.id == asked.id }
                 }
                 lastUsed = previous
-                moveOpenChat(to: place, sent: lastSent)
+                // Part of a reply, or a steered message, means something was sent.
+                if messages.count == before { moveOpenChat(above: below, sent: lastSent) }
                 stoppedNow = true
             }
         }
