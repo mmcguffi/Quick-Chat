@@ -398,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .browse:
             // Holding the keys that opened it must not close it again.
             guard !isRepeat else { return true }
-            if chat.browsing { chat.closeSidebar() } else {
+            if chat.browsing { chat.openClicked() } else {
                 if chat.onModelButton { leaveModelButton() }
                 chat.openSidebar()
             }
