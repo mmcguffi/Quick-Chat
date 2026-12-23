@@ -455,7 +455,8 @@ struct ChatView: View {
                                      : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
                                                                                                 : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
                                      : chat.canResume ? "Press Return to resume, or write something new…"
-                                     : hasConversation ? "Continue temporary chat…" : "Start a temporary chat…",
+                                     : hasConversation ? "Continue previous chat" + (shortcuts.label(.newChat).map { " or press \($0) to start a new chat" } ?? "…")
+                                     : "Start a temporary chat…",
                                  // The whole message box is dimmed beside the sidebar.
                                  shown: chat.draft.isEmpty, brightness: chat.browsing ? 0.74 : 0.48)
                     .font(.system(size: 16))
