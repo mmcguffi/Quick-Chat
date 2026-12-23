@@ -270,7 +270,7 @@ struct ChatView: View {
                         .accessibilityElement(children: .combine)
                     }
                     if chat.needsFullApp, !chat.busy, !aside, chat.editingPrompt == nil { handoff }
-                    if let error = chat.error, !aside {
+                    if let error = chat.error, !aside || chat.browsesNewChat && chat.messages.isEmpty {
                         Text(error)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
