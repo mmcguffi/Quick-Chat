@@ -35,8 +35,8 @@ To have it ready whenever you sign in, add scrap chat in **System Settings → G
 
 This app used to be called Quick Chat. If you have that version, quit it and delete `Quick Chat.app` once scrap chat is installed. Your chats, settings and shortcuts move over the first time scrap chat opens.
 
-Every change to `main` that passes its tests becomes the next [release](https://github.com/mmcguffi/scrap-chat/releases): 1, 2, 3 and so on. The version you have is at the bottom left of Settings.
+Every change to `main` that passes its tests becomes the next [release](https://github.com/mmcguffi/scrap-chat/releases): 1, 2, 3 and so on. The version you have is under Software Update in Settings → General.
 
-scrap chat checks for updates when it opens and once a day while it runs. On Apple silicon, use **Update to Version …** in Settings or in the Recent Chats sidebar (**⇧Tab**), then choose **Restart to Update**. You can check manually from either place.
+scrap chat checks for updates when it opens and once a day while it runs. To look right away, click the round arrow at the top of the Recent Chats sidebar (**⇧Tab**), or **Check for Updates** in Settings → General. Once there is a new version, the arrow becomes a download icon. Click it, or **Update** in Settings, to download the newest version, then click **Restart**. On Intel Macs, it opens the release on GitHub instead.
 
 To update from source, including on Intel Macs, run `git pull && make open`. To remove the app, run `make uninstall`. Its recent chats, models and accounts stay in `~/Library/Application Support/scrap chat` until you delete that folder.

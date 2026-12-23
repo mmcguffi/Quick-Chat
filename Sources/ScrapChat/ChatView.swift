@@ -6,6 +6,9 @@ struct ChatView: View {
     @ObservedObject var chat: Chat
     /// Hints show the user's own shortcuts.
     @ObservedObject private var shortcuts = Shortcuts.shared
+    @ObservedObject private var updates = AppUpdates.shared
+    /// The update button was clicked since the sidebar opened, so the hint says how it went.
+    @State private var usedUpdate = false
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
@@ -72,7 +75,10 @@ struct ChatView: View {
         }
         .onChange(of: chat.onModelButton) { if chat.onModelButton { Self.panel?.makeFirstResponder(nil) } }
         .onChange(of: chat.picking) { claimFocus() }
-        .onChange(of: chat.browsing) { claimFocus() }
+        .onChange(of: chat.browsing) {
+            usedUpdate = false
+            claimFocus()
+        }
         .onChange(of: searching) { if searching { selection = nil } }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
@@ -153,9 +159,10 @@ struct ChatView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(chat.browsable.isEmpty ? "No recent chats" : "Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
+                // The buttons leave no room for more, and the hint below says when there are none.
+                Text("Chats").font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 4)
-                UpdateHeaderButton(chat: chat)
+                SidebarUpdateButton(chat: chat) { usedUpdate = true }
                 HeaderButton(symbol: "gearshape", label: "Settings",
                              hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
                 HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
@@ -165,11 +172,12 @@ struct ChatView: View {
             .padding(.trailing, 8)
             .padding(.top, 8)
             if !chat.browsable.isEmpty { recentList }
-            Text(keepingHint)
+            Text(usedUpdate || updates.failed ? updates.status(for: chat) : keepingHint)
                 .font(.system(size: 11))
                 .foregroundStyle(hintColor)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // Two lines, so the list stays still when this changes.
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
                 .padding(.horizontal, 18)
                 .padding(.top, chat.browsable.isEmpty ? 4 : 8)
                 .padding(.bottom, 10)
@@ -911,28 +919,20 @@ private struct QuoteActionButton: NSViewRepresentable {
     }
 }
 
-private struct UpdateHeaderButton: View {
-    let chat: Chat
-    @ObservedObject private var updates = AppUpdates.shared
-    @State private var showingOptions = false
+/// How every icon at the top of the sidebar looks.
+struct HeaderIcon: View {
+    let symbol: String
 
     var body: some View {
-        if updates.state.showsUpdate {
-            HeaderButton(symbol: "arrow.down.to.line", label: "App Update", hint: "Show app update options") {
-                showingOptions.toggle()
-            }
-            .popover(isPresented: $showingOptions, arrowEdge: .top) {
-                UpdateControls(chat: chat)
-                    .frame(width: 220, alignment: .leading)
-                    .padding(12)
-            }
-            .onDisappear { showingOptions = false }
-        }
+        Image(systemName: symbol)
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 26)
     }
 }
 
 /// An icon at the top of the sidebar.
-private struct HeaderButton: View {
+struct HeaderButton: View {
     let symbol: String
     let label: String
     let hint: String
@@ -941,10 +941,7 @@ private struct HeaderButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 26)
+            HeaderIcon(symbol: symbol)
                 .background(Color.primary.opacity(hovered ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
         }

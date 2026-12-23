@@ -221,10 +221,11 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
            release.version == 12 && url.path == "/mmcguffi/scrap-chat/releases/download/v12/scrap-chat-12.zip" && checksum == digest)
     expect("an asset for another version is rejected", (try? release.archive(for: 13)) == nil)
 
-    let hidden: [AppUpdates.State] = [.idle, .checking(hadUpdate: false), .current]
-    expect("the sidebar update icon is hidden until a new release is known", hidden.allSatisfy { !$0.showsUpdate })
-    let visible: [AppUpdates.State] = [.available(release, 12), .checking(hadUpdate: true), .downloading]
-    expect("the sidebar update icon stays visible while rechecking or downloading", visible.allSatisfy(\.showsUpdate))
+    let chat = Chat()
+    expect("an update can restart an empty chat", AppUpdates.restartBlock(chat) == nil)
+    chat.draft = "Unsent"
+    expect("but not one with a draft", AppUpdates.restartBlock(chat) != nil)
+    chat.draft = ""
 
     let unsignedAsset = Data("""
         {"tag_name":"v13","assets":[{"name":"scrap-chat-13.zip","digest":null}]}
