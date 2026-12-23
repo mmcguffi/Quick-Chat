@@ -4,7 +4,8 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class ChatPanel: NSPanel {
+final class ChatPanel: NSPanel, NSWindowDelegate {
+    var minimumSize: NSSize = .zero
     var cancel: (() -> Void)?
     /// Runs a command whose shortcut was pressed. False lets the keys through.
     var perform: ((_ action: ShortcutAction, _ isRepeat: Bool) -> Bool)?
@@ -15,6 +16,11 @@ final class ChatPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        // The hosting view can reset AppKit's minimum when it lays out the content.
+        NSSize(width: max(frameSize.width, minimumSize.width), height: max(frameSize.height, minimumSize.height))
+    }
 
     @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let moved = super.makeFirstResponder(responder)
@@ -60,10 +66,12 @@ final class PanelContent: NSHostingView<ChatView> {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private struct Layout: Equatable {
         let height: CGFloat?
+        let minimumHeight: CGFloat
         let sidebar: Bool
         let growth: CGFloat
     }
 
+    private let minimumChatWidth: CGFloat = 450
     private let compactHeight: CGFloat = 92
     private let chat = Chat()
     private let modelSettings = ModelSettings()
@@ -207,7 +215,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.hidesOnDeactivate = false
             window.isFloatingPanel = true
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            window.contentMinSize = NSSize(width: 390, height: compactHeight)
             window.isMovableByWindowBackground = true
             let content = PanelContent(rootView: ChatView(chat: chat))
             // The compact layout would otherwise cap the window height and block expansion.
@@ -215,6 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             content.menu = menu
             content.onDrop = { [weak self] in self?.chat.attach(from: $0) == true }
             window.contentView = content
+            window.minimumSize = NSSize(width: minimumChatWidth, height: compactHeight)
+            window.delegate = window
             window.cancel = { [weak self] in
                 guard let self else { return }
                 // Hiding also closes the sidebar.
@@ -292,14 +301,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             layoutObserver = chat.$messages.combineLatest(chat.$error, chat.$picking)
                 .combineLatest(chat.$browsing, chat.$browsed, chat.$draftGrowth)
-                .map { content, browsing, browsed, growth in
+                .map { [compactHeight] content, browsing, browsed, growth in
                     let (messages, error, picking) = content
                     let hasConversation = !messages.isEmpty || error != nil || browsing && browsed != nil
-                    return Layout(height: hasConversation ? 420 : picking ? 390 + growth : nil, sidebar: browsing,
+                    return Layout(height: hasConversation ? 420 : picking ? 390 + growth : nil,
+                                  minimumHeight: picking ? 360 : hasConversation ? 250 : browsing ? 160 : compactHeight,
+                                  sidebar: browsing,
                                   growth: growth)
                 }
                 // The panel starts out compact, but there can already be something to show.
-                .prepend(Layout(height: nil, sidebar: false, growth: 0))
+                .prepend(Layout(height: nil, minimumHeight: compactHeight, sidebar: false, growth: 0))
                 .removeDuplicates()
                 .dropFirst()
                 // Let the new content appear first, so the panel never grows around the old one.
@@ -377,7 +388,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let window = panel else { return }
         var frame = goal ?? window.frame
         let available = window.screen?.visibleFrame ?? .infinite
-        let height = layout.height.map { max(frame.height, min($0, available.height)) } ?? compactHeight + layout.growth
+        let minimumHeight = min(layout.minimumHeight + layout.growth, available.height)
+        let height = layout.height.map { max(frame.height, min($0, available.height), minimumHeight) }
+            ?? minimumHeight
         let typing = layout.growth != growth
         growth = layout.growth
         frame.origin.y = max(available.minY, frame.maxY - height)
@@ -392,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             frame.size.width -= sidebarWidth
             sidebarWidth = 0
         }
+        window.minimumSize = NSSize(width: minimumChatWidth + sidebarWidth, height: minimumHeight)
         // A new line of text needs its room right away.
         guard window.isVisible, goal != nil || !typing else {
             goal = nil

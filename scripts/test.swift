@@ -207,6 +207,50 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     window.close()
 }
 
+@MainActor func checkPanelBounds() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    _ = delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false)
+    guard let panel = app.windows.compactMap({ $0 as? ChatPanel }).first(where: \.isVisible),
+          let content = panel.contentView as? PanelContent else {
+        return expect("the resizable panel opens", false)
+    }
+    panel.orderOut(nil)
+    defer { withExtendedLifetime(delegate) { panel.cancel?() } }
+    let chat = content.rootView.chat
+    // Exercise sizing without the hidden composer's focus callbacks closing the picker.
+    panel.contentView = NSView()
+    func resized(to proposal: NSSize) -> NSSize { panel.delegate?.windowWillResize?(panel, to: proposal) ?? proposal }
+    func minimum() -> NSSize { resized(to: NSSize(width: 100, height: 50)) }
+    let compact = minimum()
+    func sizing() -> String { "minimum \(minimum()), actual \(panel.frame.size)" }
+    expect("the empty panel has a compact minimum", compact.width == 450 && compact.height == 92)
+    let roomy = NSSize(width: 900, height: 600)
+    expect("the panel can be made larger", resized(to: roomy) == roomy)
+
+    chat.openSidebar()
+    expect("the empty sidebar has room for its controls",
+           wait { minimum().height >= 160 && panel.frame.height >= minimum().height }, sizing())
+    chat.closeSidebar()
+    expect("closing the empty sidebar restores the compact size",
+           wait { minimum().height == compact.height + chat.draftGrowth && panel.frame.height == minimum().height }, sizing())
+
+    chat.openPicker()
+    expect("the picker has room for its controls",
+           wait { minimum().height == 360 + chat.draftGrowth && panel.frame.height >= minimum().height }, sizing())
+    chat.closePicker()
+    expect("closing the picker restores the compact size",
+           wait { minimum().height == compact.height + chat.draftGrowth && panel.frame.height == minimum().height }, sizing())
+
+    chat.reopen(made("Check panel sizing"))
+    expect("the transcript has a taller minimum",
+           wait { minimum().height == 250 + chat.draftGrowth && panel.frame.height >= minimum().height }, sizing())
+    chat.openSidebar()
+    expect("the sidebar keeps the chat area as wide", wait { minimum().width == compact.width + ChatView.sidebarWidth }, sizing())
+    chat.closeSidebar()
+    expect("closing the sidebar restores the chat width limit", wait { minimum().width == compact.width }, sizing())
+}
+
 guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
       support.resolvingSymlinksInPath().path.hasPrefix(URL(filePath: home).resolvingSymlinksInPath().path + "/") else {
     print("Run this with scripts/test.sh, which keeps it away from your own chats.")
@@ -223,6 +267,7 @@ do {
     checkVersion()
     try checkEarlierName()
     try checkPanel()
+    checkPanelBounds()
     checkSettingsWindow()
 } catch {
     expect("the checks ran", false, error)
