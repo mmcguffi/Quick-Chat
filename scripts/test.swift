@@ -236,8 +236,10 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.draft = "Typed text"
     expect("it shows the message being written", wait { find(ComposerView.self, in: content).first?.string == "Typed text" })
 
+    // ChatView claims the composer asynchronously on appearance. Let that happen before selecting a reply.
+    expect("the composer receives initial focus", wait { panel.firstResponder is ComposerView })
     if let reply = find(MessageTextView.self, in: content).first(where: { $0.string.hasPrefix("Here:") }) {
-        panel.makeFirstResponder(reply)
+        expect("the reply can receive focus", panel.makeFirstResponder(reply) && panel.firstResponder === reply)
         reply.setSelectedRange(NSRange(location: 0, length: 5))
         NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
         func quoteButton() -> NSButton? { find(NSButton.self, in: content).first { $0.title == "Quote" } }
@@ -252,6 +254,8 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         expect("the quote preview has a remove button", wait { removeButton() != nil })
         removeButton()?.performClick(nil)
         expect("the remove button clears the quote and keeps the draft", chat.draftQuotes.isEmpty && chat.draft == "Typed text")
+    } else {
+        expect("the reply has text to select", false)
     }
 
     func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
