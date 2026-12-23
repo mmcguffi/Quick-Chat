@@ -159,7 +159,7 @@ struct ChatView: View {
                 HeaderButton(symbol: "gearshape", label: "Settings",
                              hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
                 HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
-                             hint: "Close the sidebar\(shortcuts.hint(.browse))") { chat.closeSidebar() }
+                             hint: "Close the sidebar\(shortcuts.hint(.browse))") { chat.openClicked() }
             }
             .padding(.leading, 18)
             .padding(.trailing, 8)

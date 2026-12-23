@@ -540,8 +540,8 @@ final class Chat: ObservableObject {
         if !busy, let chat = recent.first(where: { $0.id == browsed }) { reopen(chat) } else { closeSidebar() }
     }
 
-    /// Like Return, but a click is easier to make by accident, so it goes back to the open chat if that would lose
-    /// something there, and it keeps the draft.
+    /// For a click on the selected chat, and for closing the sidebar on it. Like Return, but these are easier to do
+    /// by accident, so they go back to the open chat if that would lose something there, and they keep the draft.
     func openClicked() {
         guard !busy, queued.isEmpty, promptEdit == nil else { return closeSidebar() }
         guard browsesNewChat, !messages.isEmpty else { return openBrowsed() }

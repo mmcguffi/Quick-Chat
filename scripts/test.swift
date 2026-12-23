@@ -436,6 +436,34 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("the sidebar keeps the chat area as wide", wait { minimum().width == compact.width + ChatView.sidebarWidth }, sizing())
     chat.closeSidebar()
     expect("closing the sidebar restores the chat width limit", wait { minimum().width == compact.width }, sizing())
+
+    // The keys that open the sidebar close it on the chat they moved to.
+    chat.keepCount = 5
+    let first = chat.current, second = made("Another chat")
+    chat.reopen(second)
+    chat.draft = "Typed text"
+    func toggle() { _ = panel.perform?(.browse, false) }
+    func press(_ key: Int) { _ = panel.navigate?(key, false, false) }
+    toggle()
+    toggle()
+    expect("closing the sidebar right away stays in the open chat", !chat.browsing && chat.current == second.id)
+    toggle()
+    press(kVK_DownArrow)
+    expect("the arrows select another chat", chat.browsing && chat.browsed == first && chat.current == second.id)
+    toggle()
+    expect("closing the sidebar opens it and keeps the draft", !chat.browsing && chat.current == first && chat.draft == "Typed text")
+    toggle()
+    press(kVK_Tab)
+    toggle()
+    expect("closing it on New Chat starts one", !chat.browsing && chat.messages.isEmpty && chat.draft == "Typed text")
+    expect("without losing or moving the others", chat.recent.map(\.id) == [second.id, first], chat.recent.map(\.title))
+    chat.reopen(chat.recent[0])
+    chat.editPrompt(chat.messages[0].id)
+    toggle()
+    press(kVK_DownArrow)
+    toggle()
+    expect("closing it goes back to a prompt being edited", !chat.browsing && chat.current == second.id && chat.editingPrompt != nil)
+    chat.cancelPromptEdit()
 }
 
 guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
