@@ -7,7 +7,6 @@ struct ChatView: View {
     @FocusState private var searching: Bool
     @State private var composerHandle = Composer.Handle()
     @State private var selection: Selection?
-    @State private var copiedPrompt: Chat.Message.ID?
 
     /// Text highlighted in the conversation, with its first and last lines in the panel's coordinates.
     private struct Selection {
@@ -73,13 +72,6 @@ struct ChatView: View {
         .onChange(of: chat.picking) { claimFocus() }
         .onChange(of: chat.browsing) { claimFocus() }
         .onChange(of: searching) { if searching { selection = nil } }
-        .task(id: copiedPrompt) {
-            guard copiedPrompt != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(1.5))
-                copiedPrompt = nil
-            } catch {}
-        }
         // A new chat is ready for typing, even if text was highlighted in the last one.
         .onChange(of: hasConversation) { if hasConversation { selection = nil } else { claimFocus() } }
         // Posted once the highlighting is finished, not while dragging.
@@ -367,56 +359,12 @@ struct ChatView: View {
 
     @ViewBuilder private func messageView(_ message: Chat.Message, latest: Bool) -> some View {
         if message.fromUser {
-            HStack(alignment: .bottom, spacing: 8) {
-                HStack(spacing: 0) {
-                    if !message.text.isEmpty {
-                        HeaderButton(symbol: copiedPrompt == message.id ? "checkmark" : "doc.on.doc",
-                                     label: "Copy prompt", hint: copiedPrompt == message.id ? "Copied" : "Copy prompt") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.text, forType: .string)
-                            copiedPrompt = message.id
-                        }
-                    }
-                    if !aside {
-                        HeaderButton(symbol: "pencil", label: "Edit prompt", hint: "Edit and resend this prompt") {
-                            chat.editPrompt(message.id)
-                        }
-                        .disabled(!chat.canEditPrompt || chat.editingPrompt == message.id)
-                    }
-                }
-                userMessage(message)
-            }
-            .padding(.leading, 20)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            Prompt(message: message, latest: latest, canEdit: chat.canEditPrompt && chat.editingPrompt != message.id,
+                   edit: aside ? nil : { chat.editPrompt(message.id) })
+                .padding(.leading, 90)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         } else {
             Reply(message: message, latest: latest)
-        }
-    }
-
-    private func userMessage(_ message: Chat.Message) -> some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if let change = message.change {
-                Text(change)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            if message.steered {
-                Label("Steer", systemImage: "arrow.turn.down.right")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help("Sent while the reply above was being written, and added to it")
-            }
-            if !message.files.isEmpty {
-                VStack(alignment: .trailing, spacing: 4) {
-                    ForEach(message.files) { FileChip(file: $0) }
-                }
-            }
-            if !message.text.isEmpty {
-                MessageText(content: message.content, hugs: true)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
         }
     }
 
@@ -1033,6 +981,63 @@ private struct Checkmark: View {
         Image(systemName: "checkmark")
             .font(.system(size: 11, weight: .semibold))
             .accessibilityHidden(true)
+    }
+}
+
+private struct Prompt: View {
+    let message: Chat.Message
+    let latest: Bool
+    let canEdit: Bool
+    let edit: (() -> Void)?
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            content
+            if !message.text.isEmpty || edit != nil {
+                HStack(spacing: 4) {
+                    if !message.text.isEmpty {
+                        CopyButton(text: message.text, label: "Copy prompt")
+                    }
+                    if let edit {
+                        MessageActionButton(symbol: "pencil", label: "Edit prompt", hint: "Edit and resend this prompt", action: edit)
+                            .disabled(!canEdit)
+                    }
+                }
+                .padding(.trailing, -6)
+                .opacity(latest || hovered ? 1 : 0)
+                .allowsHitTesting(latest || hovered)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+
+    private var content: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let change = message.change {
+                Text(change)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if message.steered {
+                Label("Steer", systemImage: "arrow.turn.down.right")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Sent while the reply above was being written, and added to it")
+            }
+            if !message.files.isEmpty {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(message.files) { FileChip(file: $0) }
+                }
+            }
+            if !message.text.isEmpty {
+                MessageText(content: message.content, hugs: true)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        }
     }
 }
 

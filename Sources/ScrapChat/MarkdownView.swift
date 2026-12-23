@@ -426,7 +426,8 @@ struct CopyButton: View {
     @State private var copied = false
 
     var body: some View {
-        Button {
+        let title = copied ? "Copied" : label
+        MessageActionButton(symbol: copied ? "checkmark" : "square.on.square", label: title, hint: title) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copied = true
@@ -434,16 +435,27 @@ struct CopyButton: View {
                 try? await Task.sleep(for: .seconds(1.5))
                 copied = false
             }
-        } label: {
-            Image(systemName: copied ? "checkmark" : "square.on.square")
+        }
+    }
+}
+
+struct MessageActionButton: View {
+    let symbol: String
+    let label: String
+    let hint: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Copied" : label)
-        .help(copied ? "Copied" : label)
+        .accessibilityLabel(label)
+        .help(hint)
     }
 }
 
