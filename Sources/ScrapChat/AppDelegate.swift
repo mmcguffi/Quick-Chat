@@ -29,8 +29,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, let content = contentView as? PanelContent,
-           content.dismissSidebar(at: event.locationInWindow) {
+        if event.type == .leftMouseDown, let content = contentView as? PanelContent, content.openBrowsed(with: event) {
             makeKey()
             return
         }
@@ -66,14 +65,17 @@ final class PanelContent: NSHostingView<ChatView> {
 
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
 
-    func dismissSidebar(at windowPoint: NSPoint) -> Bool {
+    /// A click on the chat beside the sidebar opens it. Control-click is for the menu.
+    func openBrowsed(with event: NSEvent) -> Bool {
         let chat = rootView.chat
-        guard chat.browsing else { return false }
-        let point = convert(windowPoint, from: nil)
+        guard chat.browsing, !event.modifierFlags.contains(.control) else { return false }
+        let point = convert(event.locationInWindow, from: nil)
         // The main pane stays against the right edge as the panel animates.
         let mainWidth = chat.pinnedWidth ?? (bounds.width - ChatView.sidebarWidth)
         guard bounds.contains(point), point.x >= bounds.maxX - mainWidth else { return false }
-        chat.closeSidebar()
+        // Long chats can still be scrolled by their scroll bar.
+        if hitTest(superview?.convert(event.locationInWindow, from: nil) ?? point) is NSScroller { return false }
+        chat.openClicked()
         return true
     }
 }

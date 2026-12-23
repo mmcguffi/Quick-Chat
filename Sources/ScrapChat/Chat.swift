@@ -535,6 +535,17 @@ final class Chat: ObservableObject {
         if !busy, let chat = recent.first(where: { $0.id == browsed }) { reopen(chat) } else { closeSidebar() }
     }
 
+    /// Like Return, but a click is easier to make by accident, so it goes back to the open chat if that would lose
+    /// something there, and it keeps the draft.
+    func openClicked() {
+        guard !busy, queued.isEmpty, promptEdit == nil else { return closeSidebar() }
+        guard browsesNewChat, !messages.isEmpty else { return openBrowsed() }
+        guard keepCount > 0 else { return closeSidebar() }
+        let unsent = currentDraft
+        reset()
+        restoreDraft(unsent)
+    }
+
     /// Deletes the selected chat for good and moves on to the one after it.
     func deleteBrowsed() {
         if let browsed { delete(browsed) }
