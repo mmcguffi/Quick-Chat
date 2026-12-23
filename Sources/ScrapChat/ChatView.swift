@@ -850,12 +850,13 @@ private struct RemoveQuoteButton: View {
             .frame(width: 26, height: 26)
             .overlay {
                 ZStack {
-                    Circle().fill(.white.opacity(highlighted ? 0.24 : 0.10))
-                    Circle().strokeBorder(.white.opacity(highlighted ? 0.32 : 0.16))
+                    Circle().fill(.white.opacity(highlighted ? 0.16 : 0))
+                    Circle().strokeBorder(.white.opacity(highlighted ? 0.32 : 0.20))
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(highlighted ? 1 : 0.8))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.white.opacity(highlighted ? 1 : 0.62))
                 }
+                .frame(width: 16, height: 16)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
