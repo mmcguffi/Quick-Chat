@@ -191,6 +191,8 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     panel.orderOut(nil)
     defer { withExtendedLifetime(delegate) { panel.cancel?() } }
     let chat = content.rootView.chat
+    // Exercise sizing without the hidden composer's focus callbacks closing the picker.
+    panel.contentView = NSView()
     func resized(to proposal: NSSize) -> NSSize { panel.delegate?.windowWillResize?(panel, to: proposal) ?? proposal }
     func minimum() -> NSSize { resized(to: NSSize(width: 100, height: 50)) }
     let compact = minimum()
