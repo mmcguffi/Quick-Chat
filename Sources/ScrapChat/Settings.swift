@@ -161,6 +161,9 @@ struct SettingsView: View {
                 PageButton(page: page, selected: navigation.page == page) { navigation.page = page }
             }
             Spacer(minLength: 0)
+            UpdateControls(chat: chat)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
             Text(AppVersion.text)
                 .font(.system(size: 11))
                 .foregroundStyle(Color.white.opacity(0.42))

@@ -37,4 +37,6 @@ This app used to be called Quick Chat. If you have that version, quit it and del
 
 Every change to `main` that passes its tests becomes the next [release](https://github.com/mmcguffi/scrap-chat/releases): 1, 2, 3 and so on. The version you have is at the bottom left of Settings.
 
-Run `git pull && make open` to update, or `make uninstall` to remove the app. Its recent chats, models and accounts stay in `~/Library/Application Support/scrap chat` until you delete that folder.
+scrap chat checks for updates when it opens and once a day while it runs. On Apple silicon, use **Update to Version …** in Settings or in the Recent Chats sidebar (**⇧Tab**), then choose **Restart to Update**. You can check manually from either place.
+
+To update from source, including on Intel Macs, run `git pull && make open`. To remove the app, run `make uninstall`. Its recent chats, models and accounts stay in `~/Library/Application Support/scrap chat` until you delete that folder.

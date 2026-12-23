@@ -115,6 +115,24 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("no release yet", text("0") == "Development build" && AppVersion.describe([:]) == "Development build")
 }
 
+@MainActor func checkUpdateRelease() throws {
+    let digest = "sha256:" + String(repeating: "a", count: 64)
+    let data = Data("""
+        {"tag_name":"v12","assets":[{"name":"scrap-chat-12.zip","digest":"\(digest)"}]}
+        """.utf8)
+    let release = try JSONDecoder().decode(AppRelease.self, from: data)
+    let (url, checksum) = try release.archive(for: 12)
+    expect("the stable release has a numbered, verified download",
+           release.version == 12 && url.path == "/mmcguffi/scrap-chat/releases/download/v12/scrap-chat-12.zip" && checksum == digest)
+    expect("an asset for another version is rejected", (try? release.archive(for: 13)) == nil)
+
+    let unsignedAsset = Data("""
+        {"tag_name":"v13","assets":[{"name":"scrap-chat-13.zip","digest":null}]}
+        """.utf8)
+    let incomplete = try JSONDecoder().decode(AppRelease.self, from: unsignedAsset)
+    expect("a release download needs a checksum", (try? incomplete.archive(for: 13)) == nil)
+}
+
 @MainActor func checkEarlierName() throws {
     let old = support.deletingLastPathComponent().appending(path: "Old"), new = old.deletingLastPathComponent().appending(path: "New")
     for folder in ["Old/Open Chats", "Old/T3", "Old/Moved Chats", "New/Open Chats", "New/T3"] {
@@ -193,6 +211,7 @@ do {
     checkLimits()
     checkShortcuts()
     checkVersion()
+    try checkUpdateRelease()
     try checkEarlierName()
     try checkPanel()
     checkSettingsWindow()

@@ -7,8 +7,13 @@ enum AppVersion {
 
     static let text = describe(Bundle.main.infoDictionary ?? [:])
 
+    static func number(_ info: [String: Any]) -> Int? {
+        guard let version = info["CFBundleShortVersionString"] as? String, let number = Int(version), number > 0 else { return nil }
+        return number
+    }
+
     static func describe(_ info: [String: Any]) -> String {
-        guard let version = info["CFBundleShortVersionString"] as? String, let number = Int(version), number > 0 else {
+        guard let number = number(info) else {
             return "Development build"
         }
         return "Version \(number)" + ((info[commitKey] as? String).map { " + changes (\($0))" } ?? "")
