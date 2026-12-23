@@ -113,6 +113,39 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     expect("cancel after a failed send still restores the unsent draft", chat.draft == "Unsent draft")
 }
 
+@MainActor func checkQuotePreviews() {
+    let kept = made("Earlier prompt")
+    let chat = Chat()
+    chat.reopen(kept)
+    chat.draft = "Can you explain?"
+    chat.quote("First line\n\nLast line")
+    chat.quote("Remove me")
+    guard let quote = chat.draftQuotes.last else { return expect("quoting creates a preview", false) }
+    chat.removeQuote(quote)
+    expect("quote previews leave typed text untouched", chat.draft == "Can you explain?" && chat.draftQuotes.count == 1)
+
+    chat.editPrompt(chat.messages[0].id)
+    expect("editing starts without unsent previews", chat.draftQuotes.isEmpty)
+    chat.cancelPromptEdit()
+    expect("canceling an edit restores previews", chat.draftQuotes.map(\.text) == ["First line\n\nLast line"])
+
+    chat.send()
+    expect("sending includes the complete quote as Markdown",
+           chat.draftQuotes.isEmpty && chat.messages.last?.text == "Can you explain?\n\n> First line\n>\n> Last line")
+    chat.quote("A queued quote")
+    chat.send(other: chat.followUp == .steer)
+    expect("a quote alone can be queued", chat.draftQuotes.isEmpty && chat.queued.first?.text == "> A queued quote")
+    expect("a failed send restores the preview and typed text",
+           wait { !chat.busy } && chat.draft == "Can you explain?" && chat.draftQuotes.map(\.text) == ["First line\n\nLast line"])
+    if let queued = chat.queued.first {
+        chat.sendNow(queued.id)
+        expect("a failed queued send restores its preview",
+               wait { !chat.busy } && chat.draftQuotes.map(\.text) == ["A queued quote", "First line\n\nLast line"])
+    }
+    chat.reset()
+    expect("a new chat clears quote previews", chat.draftQuotes.isEmpty)
+}
+
 // MARK: Settings
 
 @MainActor func checkShortcuts() {
@@ -198,6 +231,16 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.draft = "Typed text"
     expect("it shows the message being written", wait { find(ComposerView.self, in: content).first?.string == "Typed text" })
 
+    if let reply = find(MessageTextView.self, in: content).first(where: { $0.string.hasPrefix("Here:") }) {
+        panel.makeFirstResponder(reply)
+        reply.setSelectedRange(NSRange(location: 0, length: 5))
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
+        func quoteButton() -> NSButton? { find(NSButton.self, in: content).first { $0.attributedTitle.string == "Quote" } }
+        expect("selecting reply text shows the Quote button", wait { quoteButton() != nil })
+        quoteButton()?.performClick(nil)
+        expect("the Quote button attaches the selection", chat.draftQuotes.map(\.text) == ["Here:"])
+    }
+
     func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
     expect("the close button is on the corner", close.isVisible && onCorner(), close.frame)
     panel.setFrame(NSRect(x: -5000, y: 200, width: 730, height: 300), display: true)
@@ -281,6 +324,7 @@ do {
     try checkKeptChats()
     checkLimits()
     checkPromptEditing()
+    checkQuotePreviews()
     checkShortcuts()
     checkVersion()
     try checkUpdateRelease()

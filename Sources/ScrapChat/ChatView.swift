@@ -23,8 +23,9 @@ struct ChatView: View {
     /// The sidebar shows something other than the open chat.
     private var aside: Bool { previewing || chat.browsesNewChat }
     private var hasConversation: Bool { aside || !chat.messages.isEmpty || chat.error != nil }
-    private var typed: Bool { !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var written: Bool { typed || !chat.draftFiles.isEmpty }
+    private var written: Bool {
+        !chat.draftQuotes.isEmpty || !chat.draftFiles.isEmpty || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var canSend: Bool { chat.moving == nil && written }
     /// Return resumes the stopped reply while nothing is typed.
     private var resumes: Bool { !written && chat.canResume }
@@ -337,26 +338,20 @@ struct ChatView: View {
 
     /// Above the highlighted text, or below it when there's no room.
     @ViewBuilder private func quoteButton(in content: GeometryProxy) -> some View {
-        if let selection {
+        if let selection, chat.moving == nil {
             let size = CGSize(width: 76, height: 28)
             let origin = content.frame(in: .global).origin
             let scrolled = -content.frame(in: .named("conversation")).minY
             let above = selection.first.minY - origin.y - size.height - 5
-            Button { quote(selection.text) } label: {
-                Label("Quote", systemImage: "text.quote")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: size.width, height: size.height)
-                    .background {
-                        Capsule().fill(Color(white: 0.36))
-                        Capsule().inset(by: 1).fill(Color(white: 0.20))
-                    }
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-            .help("Quote this in your message")
-            .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
-                    y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
+            QuoteButton { quote(selection.text) }
+                .frame(width: size.width, height: size.height)
+                .background {
+                    Capsule().fill(Color(white: 0.36))
+                    Capsule().inset(by: 1).fill(Color(white: 0.20))
+                }
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                .offset(x: min(max(selection.first.midX - origin.x - size.width / 2, 8), content.size.width - size.width - 8),
+                        y: above >= scrolled + 4 ? above : selection.last.maxY - origin.y + 5)
         }
     }
 
@@ -463,6 +458,44 @@ struct ChatView: View {
 
     // MARK: Composer
 
+    private var draftQuotes: some View {
+        let rowHeight: CGFloat = 44
+        let spacing: CGFloat = 4
+        let visible = CGFloat(min(chat.draftQuotes.count, 3))
+        return ScrollView {
+            VStack(spacing: spacing) {
+                ForEach(chat.draftQuotes) { quote in
+                    HStack(spacing: 8) {
+                        Image(systemName: "text.quote")
+                            .font(.system(size: 12, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text(verbatim: quote.text)
+                            .font(.system(size: 12))
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("Quoted text: \(quote.text)")
+                        Button { chat.removeQuote(quote) } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .frame(width: 22, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove quote")
+                        .help("Remove quote")
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 4)
+                    .frame(height: rowHeight)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .frame(height: visible * (rowHeight + spacing) - spacing)
+        .padding(.horizontal, 8)
+    }
+
     /// What the model can read once the message is sent. Shown while typing, so a path never opens anything unseen.
     private var draftFiles: some View {
         ScrollView(.horizontal) {
@@ -491,6 +524,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 8)
                 }
+                if !chat.draftQuotes.isEmpty { draftQuotes }
                 if !chat.draftFiles.isEmpty { draftFiles }
                 Composer(text: $chat.draft, handle: composerHandle, onFocus: {
                     // AppKit can report this in the middle of a view update.
@@ -504,6 +538,7 @@ struct ChatView: View {
                                      : chat.busy && chat.moving == nil ? (chat.followUp == .steer ? "Steer this reply…" + (shortcuts.label(.sendOther).map { " \($0) queues instead" } ?? "")
                                                                                                 : "Queue a follow-up…" + (shortcuts.label(.sendOther).map { " \($0) steers instead" } ?? ""))
                                      : chat.editingPrompt != nil ? "Edit prompt…"
+                                     : !chat.draftQuotes.isEmpty ? "Add a message…"
                                      : chat.canResume ? "Press Return to resume, or write something new…"
                                      : hasConversation ? "Continue previous chat" + (shortcuts.label(.newChat).map { " or press \($0) to start a new chat" } ?? "…")
                                      : "Start a temporary chat…",
@@ -855,6 +890,41 @@ private struct FileChip: View {
         .help((file.path.map(FileAccess.shorten) ?? file.name)
               + (file.namesOnly ? "\nThe chat sees the names in here, not what is inside them." : "\nThe chat can read this."))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// An AppKit button supplies its own cursor above the selectable message text.
+private struct QuoteButton: NSViewRepresentable {
+    let quote: () -> Void
+
+    func makeNSView(context: Context) -> Control { Control() }
+    func updateNSView(_ view: Control, context: Context) { view.quote = quote }
+
+    final class Control: NSButton {
+        var quote: (() -> Void)?
+
+        init() {
+            super.init(frame: .zero)
+            isBordered = false
+            refusesFirstResponder = true
+            attributedTitle = NSAttributedString(string: "Quote", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor.white,
+            ])
+            image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+            imagePosition = .imageLeading
+            contentTintColor = .white
+            toolTip = "Quote this in your message"
+            target = self
+            action = #selector(quoteSelection)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+        @objc private func quoteSelection() { quote?() }
     }
 }
 
