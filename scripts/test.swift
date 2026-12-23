@@ -86,9 +86,13 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     let before = titles()
     chat.draft = "Hello"
     chat.send()
+    chat.openSidebar()
+    expect("the sidebar opens on the chat being sent", chat.browsesOpenChat)
     expect("sending ends without T3", wait(until: { !chat.busy }))
     expect("and says how to get it", chat.error?.contains("t3.codes/install.sh") == true, chat.error ?? "no error")
     expect("the message comes back", chat.draft == "Hello" && chat.messages.isEmpty)
+    expect("and the sidebar stays on the new chat", chat.browsesNewChat)
+    chat.closeSidebar()
     chat.reset()
     expect("and no chat was lost", titles() == before && KeptChat.load().count == before.count, titles())
 

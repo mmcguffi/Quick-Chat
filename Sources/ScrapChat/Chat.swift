@@ -500,8 +500,7 @@ final class Chat: ObservableObject {
 
     func openSidebar() {
         closePicker()
-        // An empty chat stays in place, rather than giving way to the last one.
-        if messages.isEmpty, !browsable.isEmpty { selectNewChat() } else { select(browsable.first) }
+        selectCurrent()
         findApps()
         browsing = true
     }
@@ -556,6 +555,11 @@ final class Chat: ObservableObject {
         browsed = chat?.id
     }
 
+    /// An empty chat stays in place, rather than giving way to the last one.
+    private func selectCurrent() {
+        if messages.isEmpty, !browsable.isEmpty { selectNewChat() } else { select(browsable.first) }
+    }
+
     private func selectNewChat() {
         preview = []
         browsed = Self.newChat
@@ -588,7 +592,7 @@ final class Chat: ObservableObject {
         kept.removeAll { $0.id != current && !allowed.contains($0.id) }
         KeptChat.save(kept)
         if browsing, !browsesNewChat || browsable.isEmpty, !browsable.contains(where: { $0.id == browsed }) {
-            select(browsable.first)
+            selectCurrent()
         }
         expiry?.cancel()
         guard let next = recent.map({ $0.expires(after: keepHours) }).min() else { return }
