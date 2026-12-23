@@ -1,5 +1,7 @@
 import SwiftUI
 
+private let hintColor = Color.white.opacity(0.38)
+
 struct ChatView: View {
     @ObservedObject var chat: Chat
     /// Hints show the user's own shortcuts.
@@ -172,7 +174,7 @@ struct ChatView: View {
             if !chat.browsable.isEmpty { recentList }
             Text(keepingHint)
                 .font(.system(size: 11))
-                .foregroundStyle(Color.white.opacity(0.42))
+                .foregroundStyle(hintColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
@@ -209,7 +211,7 @@ struct ChatView: View {
                 Text(keys)
             }
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(hintColor)
             .padding(.horizontal, 18)
             .frame(height: 26)
             .contentShape(Rectangle())
@@ -304,7 +306,7 @@ struct ChatView: View {
                 Text(chat.destination == nil ? "It can read what you share, but not change files, run commands or use your accounts."
                                              : "It can only read what you share.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(hintColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -504,7 +506,7 @@ struct ChatView: View {
                                      : hasConversation ? "Continue previous chat" + (shortcuts.label(.newChat).map { " or press \($0) to start a new chat" } ?? "…")
                                      : "Start a temporary chat…",
                                  // The whole message box is dimmed beside the sidebar.
-                                 shown: chat.draft.isEmpty, brightness: chat.browsing ? 0.74 : 0.48)
+                                 shown: chat.draft.isEmpty, color: chat.browsing ? Color.white.opacity(0.60) : hintColor)
                     .font(.system(size: 16))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
@@ -908,7 +910,7 @@ private struct NewChatRow: View {
             HStack {
                 Text("New Chat").font(.system(size: 13))
                 Spacer(minLength: 4)
-                Text(shortcuts.label(.newChat) ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(shortcuts.label(.newChat) ?? "").font(.system(size: 11)).foregroundStyle(hintColor)
             }
             .modifier(PickerRow(highlighted: highlighted, active: true, radius: Glass.radius - 8))
         }
@@ -965,7 +967,7 @@ private struct Reply: View {
                 if let seconds = message.seconds {
                     Text((message.stopped ? "Stopped after " : "Worked for ") + (seconds < 60 ? "\(max(seconds, 1))s" : "\(seconds / 60)m \(seconds % 60)s"))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(hintColor)
                 }
             }
             .padding(.leading, -6)
@@ -1082,10 +1084,10 @@ private struct Glass: NSViewRepresentable {
 
 private extension View {
     /// macOS ignores the color of a text field's own prompt, which is too faint to read on clear glass.
-    func placeholder(_ text: String, shown: Bool, brightness: Double = 0.48) -> some View {
+    func placeholder(_ text: String, shown: Bool, color: Color = hintColor) -> some View {
         background(alignment: .leading) {
             if shown {
-                Text(text).foregroundStyle(Color.white.opacity(brightness)).lineLimit(1).accessibilityHidden(true)
+                Text(text).foregroundStyle(color).lineLimit(1).accessibilityHidden(true)
             }
         }
     }
