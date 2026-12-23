@@ -149,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Shortcuts.shared.onChange = { [weak self] in self?.registerHotkeys() }
         let failed = registerHotkeys()
         show()
+        AppUpdates.shared.start()
         if eventStatus != noErr || !failed.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Couldn’t register \(failed.isEmpty ? "the shortcut" : failed.joined(separator: " or "))"
@@ -192,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppUpdates.shared.cleanUp()
         for hotkey in hotkeys { UnregisterEventHotKey(hotkey) }
         if let handler { RemoveEventHandler(handler) }
     }

@@ -194,6 +194,11 @@ struct ChatView: View {
                 .opacity(chat.browsesNewChat ? 0.75 : 1)
                 .disabled(chat.browsesNewChat)
             }
+            hairline
+            UpdateControls(chat: chat)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
         }
         .frame(width: Self.sidebarWidth - 1)
         .frame(maxHeight: .infinity, alignment: .top)
