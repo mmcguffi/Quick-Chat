@@ -172,7 +172,7 @@ struct ChatView: View {
             .padding(.trailing, 8)
             .padding(.top, 8)
             if !chat.browsable.isEmpty { recentList }
-            Text(usedUpdate ? updates.status(for: chat) : keepingHint)
+            Text(usedUpdate || updates.failed ? updates.status(for: chat) : keepingHint)
                 .font(.system(size: 11))
                 .foregroundStyle(hintColor)
                 .fixedSize(horizontal: false, vertical: true)

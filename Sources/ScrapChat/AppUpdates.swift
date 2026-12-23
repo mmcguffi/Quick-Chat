@@ -134,6 +134,12 @@ struct PreparedUpdate: Sendable {
     }
 }
 
+/// How much of an update is here, from 0 to 1. It changes often, so it is apart from the rest and only redraws what shows it.
+@MainActor
+final class DownloadProgress: ObservableObject {
+    @Published fileprivate(set) var fraction = 0.0
+}
+
 @MainActor
 final class AppUpdates: ObservableObject {
     static let shared = AppUpdates()
@@ -144,8 +150,7 @@ final class AppUpdates: ObservableObject {
 
     @Published private(set) var state = State.idle
     @Published private(set) var checking = false
-    /// How much of the download is here, from 0 to 1.
-    @Published private(set) var progress = 0.0
+    let progress = DownloadProgress()
     @Published private(set) var problem: String?
     private var schedule: Task<Void, Never>?
     private var restartPipe: FileHandle?
@@ -176,6 +181,8 @@ final class AppUpdates: ObservableObject {
         case .idle, .current, .available:
             if let (release, version) = found {
                 state = version > Self.installed ? .available(release, version) : .current
+            } else if case .available = state {
+                // The one found earlier still stands.
             } else {
                 problem = UpdateError.release.localizedDescription
             }
@@ -202,11 +209,13 @@ final class AppUpdates: ObservableObject {
         guard case .available(var release, var version) = state else { return }
         #if arch(arm64)
         state = .downloading
-        progress = 0
+        progress.fraction = 0
         problem = nil
         do {
-            // Nothing says so, as it only matters that the right one arrives. Without an answer, the one found earlier will do.
-            if let newest = try? await Self.latest() { (release, version) = newest }
+            // Nothing says so, as it only matters that the right one arrives. The one found earlier will do
+            // if there is no answer, or if the newest has nothing to download.
+            if let newest = try? await Self.latest(),
+               newest.1 <= Self.installed || (try? newest.0.archive(for: newest.1)) != nil { (release, version) = newest }
             guard version > Self.installed else { return state = .current }
             let (url, digest) = try release.archive(for: version)
             guard let identifier = Bundle.main.bundleIdentifier else { throw UpdateError.bundle }
@@ -240,19 +249,21 @@ final class AppUpdates: ObservableObject {
             }
             watching = Task {
                 while !Task.isCancelled {
-                    progress = max(progress, task.progress.fractionCompleted)
+                    let fraction = task.progress.fractionCompleted
+                    if fraction > progress.fraction { progress.fraction = fraction }
                     try? await Task.sleep(for: .seconds(0.05))
                 }
             }
             task.resume()
         }
-        progress = 1
+        progress.fraction = 1
         return place
     }
 
     func restart(ending chat: Chat) {
-        guard case .ready(let update) = state, Self.restartBlock(chat) == nil else { return }
+        guard case .ready(let update) = state else { return }
         problem = nil
+        guard Self.restartBlock(chat) == nil else { return }
         do {
             restartPipe = try update.install(at: Bundle.main.bundleURL)
             discard(update)
@@ -281,8 +292,17 @@ extension AppUpdates {
         return nil
     }
 
+    /// A known update couldn't be downloaded or installed.
+    var failed: Bool {
+        switch state {
+        case .available, .ready: problem != nil
+        default: false
+        }
+    }
+
     /// Where things stand, or what is in the way.
     func status(for chat: Chat) -> String {
+        if case .ready = state, let block = Self.restartBlock(chat) { return block }
         if let problem { return problem }
         switch state {
         // Looking again for one that is newer than the known one stays quiet.
@@ -296,7 +316,7 @@ extension AppUpdates {
             return "Version \(version) is available. Build it from source on Intel Macs."
             #endif
         case .downloading: return "Downloading the update…"
-        case .ready(let update): return Self.restartBlock(chat) ?? "Version \(update.version) is ready. Restart to use it."
+        case .ready(let update): return "Version \(update.version) is ready. Restart to use it."
         case .restarting: return "Restarting…"
         }
     }
@@ -312,12 +332,13 @@ struct UpdateButton: View {
         case .idle, .current:
             Button("Check for Updates") { Task { await updates.check() } }.disabled(updates.checking)
         case .available:
+            #if arch(arm64)
             Button("Update") { Task { await updates.download() } }
+            #else
+            Button("View on GitHub") { Task { await updates.download() } }
+            #endif
         case .downloading:
-            ProgressView(value: updates.progress)
-                .frame(width: 120)
-                .animation(.linear(duration: 0.15), value: updates.progress)
-                .accessibilityLabel("Downloading")
+            DownloadBar(progress: updates.progress)
         case .ready:
             Button("Restart to Update") { updates.restart(ending: chat) }.disabled(AppUpdates.restartBlock(chat) != nil)
         case .restarting:
@@ -351,10 +372,11 @@ struct SidebarUpdateButton: View {
                 }
             }
         case .available:
-            HeaderButton(symbol: "arrow.down.circle", label: "Update", hint: "Download the update") {
-                used()
-                Task { await updates.download() }
-            }
+            #if arch(arm64)
+            HeaderButton(symbol: "arrow.down.circle", label: "Update", hint: "Download the update", action: download)
+            #else
+            HeaderButton(symbol: "arrow.up.right.circle", label: "View Update on GitHub", hint: "View the update on GitHub", action: download)
+            #endif
         case .downloading:
             DownloadRing(progress: updates.progress)
                 .help("Downloading the update…")
@@ -367,28 +389,44 @@ struct SidebarUpdateButton: View {
             .help("Restart to use the new version")
         }
     }
+
+    private func download() {
+        used()
+        Task { await updates.download() }
+    }
+}
+
+private struct DownloadBar: View {
+    @ObservedObject var progress: DownloadProgress
+
+    var body: some View {
+        ProgressView(value: progress.fraction)
+            .frame(width: 120)
+            .animation(.linear(duration: 0.15), value: progress.fraction)
+            .accessibilityLabel("Downloading")
+    }
 }
 
 /// The download icon, with its circle filling up.
 private struct DownloadRing: View {
-    let progress: Double
+    @ObservedObject var progress: DownloadProgress
 
     var body: some View {
         ZStack {
             Circle().stroke(Color.white.opacity(0.22), lineWidth: 2)
             Circle()
                 // A start is visible right away.
-                .trim(from: 0, to: max(0.06, progress))
+                .trim(from: 0, to: max(0.06, progress.fraction))
                 .stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.15), value: progress)
+                .animation(.linear(duration: 0.15), value: progress.fraction)
             Image(systemName: "arrow.down").font(.system(size: 7, weight: .bold))
         }
         .frame(width: 14, height: 14)
         .frame(width: 30, height: 26)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Downloading")
-        .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
+        .accessibilityValue(progress.fraction.formatted(.percent.precision(.fractionLength(0))))
     }
 }
 
