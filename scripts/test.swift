@@ -286,7 +286,37 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         expect("links show a hand", hit(onLink) === reply && pointer(onLink) == .pointingHand)
         expect("the room after a line moves the panel", hit(afterLine) is DragView && pointer(afterLine) == .arrow, hit(afterLine) as Any)
         expect("so does the room after a list item", hit(NSPoint(x: 100, y: reply.bounds.maxY - 12)) is DragView)
-        expect("and the hidden scroll bar", wait { content.hitTest(NSPoint(x: content.bounds.maxX - 6, y: content.bounds.maxY - 60)) is DragView })
+        let edge = content.bounds.maxX, height = content.bounds.maxY - 60
+        expect("and the hidden scroll bar", wait { content.hitTest(NSPoint(x: edge - 6, y: height)) is DragView })
+        expect("the edge still resizes the panel", !(content.hitTest(NSPoint(x: edge - 1, y: height)) is DragView))
+
+        func press(at point: NSPoint, _ modifiers: NSEvent.ModifierFlags, type: NSEvent.EventType = .leftMouseDown) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let beside = reply.convert(afterLine, to: nil), strip = NSPoint(x: edge - 6, y: height)
+        content.menu = NSMenu(title: "scrap chat")
+        expect("Control-click beside text opens the text's menu", hit(afterLine)?.menu(for: press(at: beside, .control)) != nil)
+        expect("and elsewhere the panel's", content.hitTest(strip)?.menu(for: press(at: strip, .control)) === content.menu)
+        content.menu = nil
+
+        // Removing the quote gives the keyboard back to the message box.
+        expect("the composer has the keyboard", wait { panel.firstResponder is ComposerView })
+        expect("the reply can be highlighted again", panel.makeFirstResponder(reply))
+        reply.setSelectedRange(NSRange(location: 0, length: 2))
+        // Highlighting follows the mouse until it comes up.
+        NSApp.postEvent(press(at: beside, .shift, type: .leftMouseUp), atStart: false)
+        hit(afterLine)?.mouseDown(with: press(at: beside, .shift))
+        expect("Shift-click after a line highlights up to there", reply.highlighted == "Here:", reply.selectedRange())
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
+        expect("the Quote button is back", wait { quoteButton() != nil })
+        if let button = quoteButton() {
+            let center = reply.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+            expect("text under the Quote button leaves its pointer alone", pointer(center) == .crosshair)
+        }
+        reply.setSelectedRange(NSRange(location: 0, length: 0))
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: reply)
+        expect("and it goes away with the highlighting", wait { quoteButton() == nil })
     } else {
         expect("the reply has text to select", false)
     }

@@ -142,10 +142,17 @@ final class MessageTextView: NSTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        cursor(for: event).set()
+        showCursor(for: event)
     }
 
-    override func cursorUpdate(with event: NSEvent) { cursor(for: event).set() }
+    override func cursorUpdate(with event: NSEvent) { showCursor(for: event) }
+
+    private func showCursor(for event: NSEvent) {
+        // What covers the text, such as the Quote button, has its own.
+        guard let content = window?.contentView, let frame = content.superview,
+              content.hitTest(frame.convert(event.locationInWindow, from: nil))?.isDescendant(of: self) == true else { return }
+        cursor(for: event).set()
+    }
 
     /// The highlighted text as it should read elsewhere, with bullets as dashes.
     var highlighted: String {

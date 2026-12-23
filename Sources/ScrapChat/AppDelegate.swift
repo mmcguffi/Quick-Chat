@@ -22,6 +22,12 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
         NSSize(width: max(frameSize.width, minimumSize.width), height: max(frameSize.height, minimumSize.height))
     }
 
+    /// Whether macOS resizes the panel from here, along its edges and a bit more at its corners.
+    func resizes(at point: NSPoint) -> Bool {
+        let x = min(point.x, frame.width - point.x), y = min(point.y, frame.height - point.y)
+        return min(x, y) < 3 || max(x, y) < 15
+    }
+
     @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let moved = super.makeFirstResponder(responder)
         if moved, firstResponder !== self { focusMoved?() }
@@ -36,7 +42,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
         let place = convertPoint(toScreen: event.locationInWindow)
         switch event.type {
         case .leftMouseDown:
-            press = content.isBrowsedChat(under: event) ? (event, place) : nil
+            press = content.isBrowsedChat(under: event) && !resizes(at: event.locationInWindow) ? (event, place) : nil
             if press != nil { makeKey() }
             return press != nil
         case .leftMouseDragged, .leftMouseUp:
