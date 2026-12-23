@@ -322,6 +322,8 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
 
         // Removing the quote gives the keyboard back to the message box.
         expect("the composer has the keyboard", wait { panel.firstResponder is ComposerView })
+        // So does the panel coming to the front, a moment later. That must not end the highlighting below.
+        _ = wait(0.3) { false }
         expect("the reply can be highlighted again", panel.makeFirstResponder(reply))
         reply.setSelectedRange(NSRange(location: 0, length: 2))
         // Highlighting follows the mouse until it comes up.
@@ -441,6 +443,43 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     find(NSButton.self, in: close.contentView!).first?.performClick(nil)
     expect("a click hides both", closed == 1 && !panel.isVisible && !close.isVisible)
     expect("and keeps the chat", chat.messages.count == 2 && chat.draft == "Typed text")
+
+    // Only clicks ask first.
+    panel.orderFront(nil)
+    panel.makeKey()
+    chat.draft = ""
+    chat.reopen(made("Keep me"))
+    chat.reopen(made("Delete me"))
+    chat.openSidebar()
+    func press(x: CGFloat, bottom: CGFloat, quickly: Bool = false) {
+        // The new layout has to be on screen before it can be clicked, and this isn't a double-click.
+        _ = wait(quickly ? 0.1 : NSEvent.doubleClickInterval + 0.2) { false }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: bottom), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        _ = wait(0.2) { false }
+    }
+    func titles() -> [String] { chat.browsable.map(\.title) }
+    let before = titles()
+    expect("the open chat is selected", before.first == "Delete me" && chat.browsed == chat.current, before)
+    press(x: 60, bottom: 19)
+    expect("a click on Delete Chat asks first", titles() == before, titles())
+    press(x: 60, bottom: 19)
+    expect("Cancel keeps the chat", titles() == before, titles())
+    press(x: 145, bottom: 19)
+    press(x: 145, bottom: 19, quickly: true)
+    expect("a double-click isn't an answer", titles() == before && chat.asking != nil, titles())
+    chat.stepSidebar(1)
+    expect("selecting another chat takes the question away", chat.asking == nil)
+    chat.stepSidebar(-1)
+    press(x: 60, bottom: 19)
+    press(x: 145, bottom: 19)
+    expect("Delete deletes it", titles() == Array(before.dropFirst()), titles())
+    chat.deleteBrowsed()
+    expect("the keys delete right away", titles() == Array(before.dropFirst(2)), titles())
+    chat.closeSidebar()
+    panel.orderOut(nil)
 }
 
 @MainActor func checkSettingsWindow() {
