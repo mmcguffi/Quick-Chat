@@ -22,17 +22,47 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
         NSSize(width: max(frameSize.width, minimumSize.width), height: max(frameSize.height, minimumSize.height))
     }
 
+    /// Whether macOS resizes the panel from here, along its edges and a bit more at its corners.
+    func resizes(at point: NSPoint) -> Bool {
+        let x = min(point.x, frame.width - point.x), y = min(point.y, frame.height - point.y)
+        return min(x, y) < 3 || max(x, y) < 15
+    }
+
     @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let moved = super.makeFirstResponder(responder)
         if moved, firstResponder !== self { focusMoved?() }
         return moved
     }
 
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, let content = contentView as? PanelContent, content.openBrowsed(with: event) {
-            makeKey()
-            return
+    /// The mouse went down on the chat beside the sidebar. Until it moves or comes up, this can be a click or a drag.
+    private var press: (event: NSEvent, place: NSPoint)?
+
+    /// A click on the chat beside the sidebar opens it, and dragging there moves the panel.
+    private func handlePress(_ event: NSEvent, in content: PanelContent) -> Bool {
+        let place = convertPoint(toScreen: event.locationInWindow)
+        switch event.type {
+        case .leftMouseDown:
+            press = content.isBrowsedChat(under: event) && !resizes(at: event.locationInWindow) ? (event, place) : nil
+            if press != nil { makeKey() }
+            return press != nil
+        case .leftMouseDragged, .leftMouseUp:
+            guard let press else { return false }
+            let moved = hypot(place.x - press.place.x, place.y - press.place.y) > 3
+            if event.type == .leftMouseUp {
+                self.press = nil
+                // macOS may already have moved the panel itself.
+                if !moved, content.rootView.chat.browsing { content.rootView.chat.openClicked() }
+            } else if moved {
+                self.press = nil
+                performDrag(with: press.event)
+            }
+            return true
+        default: return false
         }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if let content = contentView as? PanelContent, handlePress(event, in: content) { return }
         if event.type == .keyDown {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == kVK_Escape && modifiers.isEmpty {
@@ -65,8 +95,8 @@ final class PanelContent: NSHostingView<ChatView> {
 
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
 
-    /// A click on the chat beside the sidebar opens it. Control-click is for the menu.
-    func openBrowsed(with event: NSEvent) -> Bool {
+    /// Whether this is on the chat beside the sidebar. Control-click is for the menu.
+    func isBrowsedChat(under event: NSEvent) -> Bool {
         let chat = rootView.chat
         guard chat.browsing, !event.modifierFlags.contains(.control) else { return false }
         let point = convert(event.locationInWindow, from: nil)
@@ -74,9 +104,7 @@ final class PanelContent: NSHostingView<ChatView> {
         let mainWidth = chat.pinnedWidth ?? (bounds.width - ChatView.sidebarWidth)
         guard bounds.contains(point), point.x >= bounds.maxX - mainWidth else { return false }
         // Long chats can still be scrolled by their scroll bar.
-        if hitTest(superview?.convert(event.locationInWindow, from: nil) ?? point) is NSScroller { return false }
-        chat.openClicked()
-        return true
+        return !(hitTest(superview?.convert(event.locationInWindow, from: nil) ?? point) is NSScroller)
     }
 }
 

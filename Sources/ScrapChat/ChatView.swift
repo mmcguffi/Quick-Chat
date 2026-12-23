@@ -247,6 +247,7 @@ struct ChatView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .dragsPanel()
             }
             .onChange(of: chat.browsed) { if let id = chat.browsed { proxy.scrollTo(id) } }
         }
@@ -280,6 +281,7 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 18)
+                .dragsPanel()
                 // Part of the scrolling content, so the button stays with its text.
                 .overlay { GeometryReader { quoteButton(in: $0) } }
             }
@@ -439,6 +441,7 @@ struct ChatView: View {
                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
             }
+            .dragsPanel()
         }
         .frame(height: visible * (rowHeight + spacing) - spacing)
         .padding(.horizontal, 8)
@@ -692,6 +695,7 @@ struct ChatView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(6)
+                .dragsPanel()
             }
             .onChange(of: chat.highlighted) {
                 if let id = chat.highlighted { proxy.scrollTo(id) }
@@ -780,6 +784,7 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(6)
+            .dragsPanel()
         }
     }
 

@@ -41,6 +41,9 @@ final class MessageTextView: NSTextView {
         // Without a text color, so highlighted code keeps its own.
         view.selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
         view.linkTextAttributes = [.foregroundColor: NSColor(red: 0.45, green: 0.68, blue: 1, alpha: 1), .cursor: NSCursor.pointingHand]
+        let blank = DragView(frame: view.bounds)
+        blank.autoresizingMask = [.width, .height]
+        view.addSubview(blank)
         return view
     }
 
@@ -56,6 +59,7 @@ final class MessageTextView: NSTextView {
         textStorage.replaceCharacters(in: NSRange(location: start, length: textStorage.length - start), with: rest)
         needsDisplay = true
         needsLayout = true
+        window?.invalidateCursorRects(for: self)
     }
 
     func size(for width: CGFloat, hugs: Bool) -> CGSize {
@@ -99,9 +103,55 @@ final class MessageTextView: NSTextView {
         return true
     }
 
-    override func mouseMoved(with event: NSEvent) {
+    /// Where there is something to highlight, leaving out the room after lines and between paragraphs.
+    private func lines(in area: NSRect) -> [NSRect] {
+        guard let blocks, let textContainer else { return [] }
+        var lines: [NSRect] = []
+        blocks.enumerateLineFragments(forGlyphRange: blocks.glyphRange(forBoundingRect: area, in: textContainer)) { _, used, _, _, _ in
+            // Highlighting can start slightly beside the text. Lines that only hold space have almost no width.
+            if used.width > 1 { lines.append(used.insetBy(dx: -4, dy: 0)) }
+        }
+        return lines
+    }
+
+    private func hasText(at point: NSPoint) -> Bool {
+        lines(in: NSRect(x: point.x - 4, y: point.y, width: 8, height: 1)).contains { $0.contains(point) }
+    }
+
+    /// Only clicks beside the text reach the view that moves the panel.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit is DragView && hasText(at: convert(point, from: superview)) ? self : hit
+    }
+
+    private func cursor(for event: NSEvent) -> NSCursor {
         let place = convert(event.locationInWindow, from: nil)
-        if copyButtons.contains(where: { $0.frame.contains(place) }) { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
+        guard hasText(at: place), !copyButtons.contains(where: { $0.frame.contains(place) }),
+              let blocks, let textContainer, let textStorage else { return .arrow }
+        let glyph = blocks.glyphIndex(for: place, in: textContainer)
+        guard blocks.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(place) else { return .iBeam }
+        let character = blocks.characterIndexForGlyph(at: glyph)
+        return textStorage.attribute(.link, at: character, effectiveRange: nil) == nil ? .iBeam : .pointingHand
+    }
+
+    // The text view would show the I-beam everywhere in its frame.
+    override func resetCursorRects() {
+        let shown = visibleRect.intersection(bounds)
+        for line in lines(in: shown) { addCursorRect(line.intersection(shown), cursor: .iBeam) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        showCursor(for: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) { showCursor(for: event) }
+
+    private func showCursor(for event: NSEvent) {
+        // What covers the text, such as the Quote button, has its own.
+        guard let content = window?.contentView, let frame = content.superview,
+              content.hitTest(frame.convert(event.locationInWindow, from: nil))?.isDescendant(of: self) == true else { return }
+        cursor(for: event).set()
     }
 
     /// The highlighted text as it should read elsewhere, with bullets as dashes.
