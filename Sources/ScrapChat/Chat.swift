@@ -70,6 +70,19 @@ final class Chat: ObservableObject {
     private var unshared: Set<String> = []
     /// What the model will be able to read once the message is sent.
     var draftFiles: [SharedFile] { attached + mentioned.filter { file in !attached.contains { $0.path == file.path } } }
+    private struct Draft {
+        let text: String
+        let attached: [SharedFile]
+        let unshared: Set<String>
+    }
+    private struct PromptEdit {
+        let id: Message.ID
+        let original: Draft
+    }
+    @Published private var promptEdit: PromptEdit?
+    var editingPrompt: Message.ID? { promptEdit?.id }
+    var canEditPrompt: Bool { !busy && !browsing && !picking && moving == nil }
+    private var currentDraft: Draft { Draft(text: draft, attached: attached, unshared: unshared) }
     /// The last request needs an app that can do more than read.
     @Published private(set) var needsFullApp = false
     /// How much taller the message box is than a single line.
@@ -83,7 +96,7 @@ final class Chat: ObservableObject {
     @Published private(set) var queued: [Queued] = []
     /// The stopped reply, which Return can resume while the message box is empty.
     @Published private(set) var resumable: String?
-    var canResume: Bool { !busy && resumable != nil && moving == nil }
+    var canResume: Bool { !busy && resumable != nil && moving == nil && promptEdit == nil }
     /// The user stopped the reply and T3 is ending it.
     @Published private(set) var stopping = false
     /// What the model is doing besides thinking or writing, such as "Searching the web".
@@ -173,6 +186,8 @@ final class Chat: ObservableObject {
     }
 
     private var session: T3Session?
+    /// An edited prompt gets a fresh thread. Keep the original thread until the edit has been sent.
+    private var sessionBeforeEdit: T3Session?
     /// The providers changed after the session started.
     private var outdated = false
     /// The apps chats can move to. Checked each time the sidebar or menu opens.
@@ -417,6 +432,7 @@ final class Chat: ObservableObject {
     }
 
     private func startOver() {
+        endPromptEdit()
         replaceSession()
         queued = []
         current = UUID()
@@ -429,6 +445,7 @@ final class Chat: ObservableObject {
     /// Reopens an earlier chat. The one it replaces is already saved.
     func reopen(_ chat: KeptChat) {
         guard !busy else { return }
+        endPromptEdit()
         replaceSession()
         queued = []
         closePicker()
@@ -567,6 +584,8 @@ final class Chat: ObservableObject {
     func shutDown() async {
         // Includes as much of a running reply as has arrived.
         if messages.isEmpty { KeptChat.save(kept) } else { save() }
+        sessionBeforeEdit?.close()
+        sessionBeforeEdit = nil
         close()
         await T3Session.finishClosing()
     }
@@ -590,7 +609,7 @@ final class Chat: ObservableObject {
     /// Moves the chat shown beside the sidebar, to the usual app if none is given.
     func moveBrowsed(to app: Destination? = nil) {
         guard browsing, let app = app ?? destination, !browsesNewChat else { return }
-        guard browsed != nil, browsed != current else { return move(to: app, saying: draft) }
+        guard browsed != nil, browsed != current else { return move(to: app, saying: promptEdit?.original.text ?? draft) }
         guard !busy, let chat = recent.first(where: { $0.id == browsed }) else { return }
         move(Self.lines(in: Self.messages(in: chat)), to: app, titled: chat.title, saying: nil) { [weak self] in
             if app.confirms { self?.delete(chat.id) } else { self?.closeSidebar() }
@@ -604,7 +623,7 @@ final class Chat: ObservableObject {
 
     /// Hands the last request to an app that can do it. T3 Code is sent it again, and the others open the chat.
     func continueInApp() {
-        guard !busy, let app = destination else { return }
+        guard !busy, promptEdit == nil, let app = destination else { return }
         guard app == .t3, let index = messages.lastIndex(where: \.fromUser) else { return move(to: app, saying: draft) }
         let request = Self.lines(in: [messages[index]])[0].text.trimmingCharacters(in: .whitespacesAndNewlines)
         let unsent = draft, files = attached
@@ -786,6 +805,33 @@ final class Chat: ObservableObject {
         draft = (written.isEmpty ? "" : written + "\n\n") + quoted + "\n\n"
     }
 
+    func editPrompt(_ id: Message.ID) {
+        guard canEditPrompt, id != editingPrompt, let message = messages.first(where: { $0.id == id && $0.fromUser }) else { return }
+        let original = promptEdit?.original ?? currentDraft
+        let excluded = Set(FileAccess.mentions(in: message.text)).subtracting(message.files.compactMap(\.path))
+        promptEdit = PromptEdit(id: id, original: original)
+        restoreDraft(Draft(text: message.text, attached: message.files, unshared: excluded))
+        onModelButton = false
+        focusMessage?()
+    }
+
+    func cancelPromptEdit() {
+        endPromptEdit()
+        focusMessage?()
+    }
+
+    private func endPromptEdit() {
+        guard let promptEdit else { return }
+        self.promptEdit = nil
+        restoreDraft(promptEdit.original)
+    }
+
+    private func restoreDraft(_ saved: Draft) {
+        unshared = saved.unshared
+        attached = saved.attached
+        if draft == saved.text { findMentions() } else { draft = saved.text }
+    }
+
     /// Ends the current reply and keeps what has arrived of it.
     func stop() {
         guard busy, moving == nil, !stopping, let session else { return }
@@ -807,6 +853,11 @@ final class Chat: ObservableObject {
     func send(other: Bool = false) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = draftFiles
+        if let editingPrompt {
+            guard canEditPrompt, !prompt.isEmpty || !files.isEmpty,
+                  let index = messages.firstIndex(where: { $0.id == editingPrompt }) else { return }
+            return start(prompt, files, replacing: index)
+        }
         if busy {
             guard !prompt.isEmpty || !files.isEmpty, moving == nil else { return }
             draft = ""
@@ -830,7 +881,7 @@ final class Chat: ObservableObject {
 
     /// Sends a waiting message now: into the reply being written, or on its own once that has ended.
     func sendNow(_ id: Queued.ID) {
-        guard let index = queued.firstIndex(where: { $0.id == id }), moving == nil else { return }
+        guard let index = queued.firstIndex(where: { $0.id == id }), moving == nil, promptEdit == nil else { return }
         let message = queued.remove(at: index)
         busy ? steer(message.text, message.files) : start(message.text, message.files)
     }
@@ -862,18 +913,33 @@ final class Chat: ObservableObject {
     private var steers: [Message.ID] = []
 
     /// Starts a reply. Resuming one continues the stopped reply instead of showing the prompt.
-    private func start(_ prompt: String, _ files: [SharedFile] = [], resuming stopped: String? = nil) {
+    private func start(_ prompt: String, _ files: [SharedFile] = [], resuming stopped: String? = nil, replacing index: Int? = nil) {
         let choice = choice
         let previous = lastUsed
         let started = Date()
+        let edit = promptEdit
+        let revision = edit.map { _ in currentDraft }
+        let replaced = index.map { Array(messages[$0...]) }
+        let previousRun = resumable
+        let previousHandoff = needsFullApp
+        if index != nil {
+            // A fresh thread receives only the transcript before the edited prompt.
+            if session?.isFresh == false {
+                sessionBeforeEdit = session
+                session = nil
+            }
+            lastUsed = nil
+            endPromptEdit()
+        }
         error = nil
         needsFullApp = false
         resumable = nil
         let asked = Message(text: prompt, fromUser: true, change: change(to: choice), content: RichText(prompt, typed: true), files: files)
-        if stopped == nil { messages.append(asked) }
+        if let index { messages.replaceSubrange(index..., with: [asked]) }
+        else if stopped == nil { messages.append(asked) }
         steers = [asked.id]
         lastUsed = choice
-        save()
+        if edit == nil { save() }
         busy = true
         Task {
             var stoppedNow = false
@@ -923,6 +989,11 @@ final class Chat: ObservableObject {
                     // The text stays as it was when the user stopped it.
                     if !self.stopping { update(parts) }
                 }
+                if edit != nil, !stopping, result.status != "completed", result.status != "waiting" {
+                    throw T3CLI.Failure(result.error ?? "The T3 run ended with status \(result.status).")
+                }
+                sessionBeforeEdit?.close()
+                sessionBeforeEdit = nil
                 // It finished before it could be stopped.
                 if stopping, result.status == "completed" { update(result.parts) }
                 let seconds = Int(Date().timeIntervalSince(started).rounded())
@@ -946,14 +1017,25 @@ final class Chat: ObservableObject {
                 }
             } catch {
                 if !stopping { self.error = error.localizedDescription }
-                if stopped == nil { 
-                    draft = prompt + (draft.isEmpty || prompt.isEmpty ? "" : "\n\n") + draft
-                    // Those the message names come back with its text.
-                    attached = files.filter { file in !mentioned.contains { $0.path == file.path } } + attached
+                if let index, let edit, let revision, let replaced {
+                    session?.close()
+                    session = sessionBeforeEdit
+                    sessionBeforeEdit = nil
+                    resumable = session == nil ? nil : previousRun
+                    needsFullApp = previousHandoff
+                    messages.replaceSubrange(index..., with: replaced)
+                    promptEdit = PromptEdit(id: edit.id, original: currentDraft)
+                    restoreDraft(revision)
+                } else {
+                    if stopped == nil {
+                        draft = prompt + (draft.isEmpty || prompt.isEmpty ? "" : "\n\n") + draft
+                        // Those the message names come back with its text.
+                        attached = files.filter { file in !mentioned.contains { $0.path == file.path } } + attached
+                    }
+                    // Nothing was sent, so the next try can start over with a new backend.
+                    if !stopping, session?.hasMessages != true { close() }
+                    messages.removeAll { $0.id == asked.id }
                 }
-                // Nothing was sent, so the next try can start over with a new backend.
-                if !stopping, session?.hasMessages != true { close() }
-                messages.removeAll { $0.id == asked.id }
                 lastUsed = previous
                 stoppedNow = true
             }

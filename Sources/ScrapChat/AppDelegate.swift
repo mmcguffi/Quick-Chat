@@ -220,7 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.cancel = { [weak self] in
                 guard let self else { return }
                 // Hiding also closes the sidebar.
-                if self.chat.picking { self.chat.closePicker() } else { self.hide() }
+                if self.chat.picking { self.chat.closePicker() }
+                else if self.chat.editingPrompt != nil, !self.chat.browsing { self.chat.cancelPromptEdit() }
+                else { self.hide() }
             }
             window.perform = { [weak self] action, isRepeat in self?.perform(action, isRepeat: isRepeat) ?? false }
             window.navigate = { [weak self] key, shift, isRepeat in
