@@ -167,7 +167,7 @@ final class Chat: ObservableObject {
     @Published var usualApp = UserDefaults.standard.string(forKey: "moveTo").flatMap(Destination.init) ?? .t3 {
         didSet { UserDefaults.standard.set(usualApp.rawValue, forKey: "moveTo") }
     }
-    /// Newest first. Includes the open chat, so it survives a crash or quitting.
+    /// The one last sent a message first. Includes the open chat, so it survives a crash or quitting.
     @Published private var kept: [KeptChat] = []
     private(set) var current = UUID()
     private var expiry: Task<Void, Never>?
@@ -183,11 +183,16 @@ final class Chat: ObservableObject {
     @Published var pinnedWidth: CGFloat?
     var measuredWidth: (() -> CGFloat)?
     var recent: [KeptChat] { kept.filter { $0.id != current } }
-    /// The open chat, then the recent ones.
+    /// The recent chats, with the open one in its place among them. Opening a chat doesn't move it.
     var browsable: [KeptChat] {
+        guard let openChat else { return recent }
         // One more than the limit can be left until the open chat has a reply.
-        openChat.map { [$0] + recent.prefix(max(keepCount - 1, 0)) } ?? recent
+        var chats = Array(recent.prefix(max(keepCount - 1, 0)))
+        chats.insert(openChat, at: min(place, chats.count))
+        return chats
     }
+    /// Where the open chat is among the kept ones. A new one goes first.
+    private var place: Int { kept.firstIndex { $0.id == current } ?? 0 }
     /// Stands for the New Chat row above them, so there is always another row to move to.
     static let newChat = UUID()
     var browsesNewChat: Bool { browsing && browsed == Self.newChat }
@@ -199,7 +204,7 @@ final class Chat: ObservableObject {
                           stopped: $0.stopped ? true : nil, files: $0.files.isEmpty ? nil : $0.files.map(\.saved))
         }
         return KeptChat(id: current, model: lastUsed?.model.id, effort: lastUsed?.effort?.id, lines: lines,
-                        lastUsed: .now, fast: lastUsed?.fast)
+                        lastUsed: .now, lastSent: kept.first { $0.id == current }?.lastSent ?? .now, fast: lastUsed?.fast)
     }
 
     private var session: T3Session?
@@ -535,8 +540,8 @@ final class Chat: ObservableObject {
         if !busy, let chat = recent.first(where: { $0.id == browsed }) { reopen(chat) } else { closeSidebar() }
     }
 
-    /// Like Return, but a click is easier to make by accident, so it goes back to the open chat if that would lose
-    /// something there, and it keeps the draft.
+    /// For a click on the selected chat, and for closing the sidebar on it. Like Return, but these are easier to do
+    /// by accident, so they go back to the open chat if that would lose something there, and they keep the draft.
     func openClicked() {
         guard !busy, queued.isEmpty, promptEdit == nil else { return closeSidebar() }
         guard browsesNewChat, !messages.isEmpty else { return openBrowsed() }
@@ -568,7 +573,7 @@ final class Chat: ObservableObject {
 
     /// An empty chat stays in place, rather than giving way to the last one.
     private func selectCurrent() {
-        if messages.isEmpty, !browsable.isEmpty { selectNewChat() } else { select(browsable.first) }
+        if messages.isEmpty, !browsable.isEmpty { selectNewChat() } else { select(browsable.first { $0.id == current }) }
     }
 
     private func selectNewChat() {
@@ -577,9 +582,20 @@ final class Chat: ObservableObject {
     }
 
     private func save() {
+        let place = place, chat = openChat
         kept.removeAll { $0.id == current }
-        if keepCount > 0, let openChat { kept.insert(openChat, at: 0) }
+        if keepCount > 0, let chat { kept.insert(chat, at: place) }
         trim()
+    }
+
+    /// Sending a message is what moves a chat, to the top. One that fails puts it back above those that were below it.
+    private func moveOpenChat(above others: [KeptChat.ID]? = nil, sent: Date?) {
+        guard let index = kept.firstIndex(where: { $0.id == current }) else { return }
+        var chat = kept.remove(at: index)
+        chat.lastSent = sent
+        // Some of them can be gone by now.
+        let place = others.map { others in kept.firstIndex { others.contains($0.id) } ?? kept.endIndex } ?? 0
+        kept.insert(chat, at: place)
     }
 
     /// The open chat's week starts when it closes.
@@ -944,10 +960,13 @@ final class Chat: ObservableObject {
         messages.append(message)
         steers.append(message.id)
         save()
+        let steered = current
         Task {
             do {
                 try session.share(sharedFiles)
                 try await session.steer(text + SharedFile.note(files, at: session.location), to: lastUsed ?? choice)
+                // The reply can end first, and another chat be opened.
+                if current == steered { moveOpenChat(sent: .now) }
             } catch {
                 messages.removeAll { $0.id == message.id }
                 steers.removeAll { $0 == message.id }
@@ -964,6 +983,7 @@ final class Chat: ObservableObject {
                        replacing index: Int? = nil, restoring unsent: Draft? = nil) {
         let choice = choice
         let previous = lastUsed
+        let before = messages.count
         let started = Date()
         let edit = promptEdit
         let revision = edit.map { _ in currentDraft }
@@ -987,6 +1007,8 @@ final class Chat: ObservableObject {
         else if stopped == nil { messages.append(asked) }
         steers = [asked.id]
         lastUsed = choice
+        let below = kept.dropFirst(place + 1).map(\.id), lastSent = kept.first { $0.id == current }?.lastSent
+        moveOpenChat(sent: .now)
         if edit == nil { save() }
         busy = true
         Task {
@@ -1087,6 +1109,8 @@ final class Chat: ObservableObject {
                     messages.removeAll { $0.id == asked.id }
                 }
                 lastUsed = previous
+                // Part of a reply, or a steered message, means something was sent.
+                if messages.count == before { moveOpenChat(above: below, sent: lastSent) }
                 stoppedNow = true
             }
         }

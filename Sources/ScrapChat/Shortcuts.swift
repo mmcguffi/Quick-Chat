@@ -115,7 +115,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .toggleFast: "Turns fast mode on or off, for models that have it."
         case .send: "Return sends too."
         case .sendOther: "While a reply is being written, does what Return doesn’t."
-        case .browse: "Opens and closes it."
+        case .browse: "Opens it, then closes it on the selected chat."
         case .moveChat: "Moves the chat chosen in the sidebar."
         case .deleteChat: "Deletes the chat chosen in the sidebar."
         case .hide: "Esc hides it too."

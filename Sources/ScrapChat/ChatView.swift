@@ -166,7 +166,7 @@ struct ChatView: View {
                 HeaderButton(symbol: "gearshape", label: "Settings",
                              hint: "Open Settings\(shortcuts.hint(.settings))") { chat.openSettings?() }
                 HeaderButton(symbol: "sidebar.left", label: "Close Sidebar",
-                             hint: "Close the sidebar\(shortcuts.hint(.browse))") { chat.closeSidebar() }
+                             hint: "Close the sidebar\(shortcuts.hint(.browse))") { chat.openClicked() }
             }
             .padding(.leading, 18)
             .padding(.trailing, 8)
@@ -275,8 +275,10 @@ struct ChatView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .dragsPanel()
             }
-            .onChange(of: chat.browsed) { if let id = chat.browsed { proxy.scrollTo(id) } }
+            // The open chat can be further down than what fits.
+            .onChange(of: chat.browsed, initial: true) { if let id = chat.browsed { proxy.scrollTo(id) } }
         }
     }
 
@@ -308,6 +310,7 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 18)
+                .dragsPanel()
                 // Part of the scrolling content, so the button stays with its text.
                 .overlay { GeometryReader { quoteButton(in: $0) } }
             }
@@ -467,6 +470,7 @@ struct ChatView: View {
                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
             }
+            .dragsPanel()
         }
         .frame(height: visible * (rowHeight + spacing) - spacing)
         .padding(.horizontal, 8)
@@ -720,6 +724,7 @@ struct ChatView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(6)
+                .dragsPanel()
             }
             .onChange(of: chat.highlighted) {
                 if let id = chat.highlighted { proxy.scrollTo(id) }
@@ -808,6 +813,7 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(6)
+            .dragsPanel()
         }
     }
 
@@ -991,7 +997,7 @@ private struct RecentRow: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(chat.title).font(.system(size: 13))
-                Text([model?.shortName, isOpen ? "Open" : chat.lastUsed?.formatted(.relative(presentation: .named))]
+                Text([model?.shortName, isOpen ? "Open" : chat.lastSent?.formatted(.relative(presentation: .named))]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
