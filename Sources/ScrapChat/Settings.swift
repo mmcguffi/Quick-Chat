@@ -211,12 +211,14 @@ struct SettingsView: View {
             }
         }
         SettingsCard("Software Update") {
-            SettingRow(AppVersion.text, [updates.status, updates.obstacle(for: chat)].compactMap { $0 }.joined(separator: " "),
+            SettingRow(AppVersion.text, updates.detail(for: chat),
                        // Beside a button that checks, it would be the same thing twice.
-                       reset: updates.state.offersUpdate && updates.canCheck ? { Task { await updates.check() } } : nil,
-                       resetSymbol: "arrow.clockwise", resetHint: "Check for an even newer version") {
+                       reset: updates.state.offersUpdate ? { Task { await updates.check() } } : nil,
+                       resetSymbol: "arrow.clockwise", resetHint: "Check for an even newer version", canReset: updates.canCheck) {
                 UpdateButton(chat: chat)
             }
+            // For bug reports.
+            .textSelection(.enabled)
         }
     }
 
@@ -391,15 +393,17 @@ private struct SettingRow<Control: View>: View {
     let reset: (() -> Void)?
     let resetSymbol: String
     let resetHint: String
+    let canReset: Bool
     @ViewBuilder let control: Control
 
     init(_ title: String, _ detail: String, reset: (() -> Void)? = nil, resetSymbol: String = "arrow.counterclockwise",
-         resetHint: String = "Reset to default", @ViewBuilder control: () -> Control) {
+         resetHint: String = "Reset to default", canReset: Bool = true, @ViewBuilder control: () -> Control) {
         self.title = title
         self.detail = detail
         self.reset = reset
         self.resetSymbol = resetSymbol
         self.resetHint = resetHint
+        self.canReset = canReset
         self.control = control()
     }
 
@@ -416,6 +420,7 @@ private struct SettingRow<Control: View>: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        .disabled(!canReset)
                         .help(resetHint)
                         .accessibilityLabel("\(resetHint), \(title)")
                     }

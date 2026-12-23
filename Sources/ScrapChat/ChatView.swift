@@ -171,7 +171,7 @@ struct ChatView: View {
             .padding(.leading, 18)
             .padding(.trailing, 8)
             .padding(.top, 8)
-            if showingUpdate, updates.state.offersUpdate || updates.obstacle(for: chat) != nil {
+            if showingUpdate {
                 SidebarUpdate(chat: chat)
                     .padding(.leading, 18)
                     .padding(.trailing, 8)
@@ -215,8 +215,7 @@ struct ChatView: View {
             HeaderButton(symbol: "arrow.down.circle", label: "App Update", hint: updates.status) { showingUpdate.toggle() }
         } else {
             HeaderButton(symbol: "arrow.clockwise", label: "Check for Updates",
-                         hint: updates.state.isCurrent ? "You’re up to date. Check again" : "Check for updates",
-                         spinning: updates.checking) {
+                         hint: "Check for updates", spinning: updates.checking) {
                 // Whatever it finds should show.
                 showingUpdate = true
                 Task { await updates.check() }

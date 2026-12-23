@@ -149,8 +149,6 @@ final class AppUpdates: ObservableObject {
             }
         }
 
-        var isCurrent: Bool { if case .current = self { true } else { false } }
-
         /// What a finished check changes. It can replace an update that was found or downloaded earlier.
         func afterFinding(_ release: AppRelease, version: Int, installed: Int) -> State {
             switch self {
@@ -171,7 +169,8 @@ final class AppUpdates: ObservableObject {
         guard schedule == nil else { return }
         schedule = Task {
             while !Task.isCancelled {
-                await check()
+                // One that is ready to install stays, unless the user looks for a newer one.
+                if case .ready = state {} else { await check() }
                 do { try await Task.sleep(for: .seconds(24 * 60 * 60)) } catch { return }
             }
         }
@@ -261,7 +260,17 @@ extension AppUpdates {
     func obstacle(for chat: Chat) -> String? {
         if checking { return nil }
         if case .ready = state, let block = Self.restartBlock(chat) { return block }
-        return problem
+        if let problem { return problem }
+        #if !arch(arm64)
+        if case .available = state { return "Build the update from source on Intel Macs." }
+        #endif
+        return nil
+    }
+
+    /// Everything to say beside the version. A failed check says nothing about being up to date.
+    func detail(for chat: Chat) -> String {
+        guard let obstacle = obstacle(for: chat) else { return status }
+        return state.offersUpdate ? "\(status) \(obstacle)" : obstacle
     }
 
     /// Restarting ends the open chat, so nothing in it may be unfinished.
@@ -274,6 +283,8 @@ extension AppUpdates {
 
     /// The next step towards a newer version, if there is one to take now.
     func nextStep(for chat: Chat) -> (() -> Void)? {
+        // The check may be about to find a newer one.
+        if checking { return nil }
         switch state {
         case .available(let release, let version):
             #if arch(arm64)
@@ -287,7 +298,22 @@ extension AppUpdates {
         }
     }
 
-    /// Says what is happening in Settings.
+    /// What the button for the next step says, short enough for the sidebar.
+    var offer: String? {
+        switch state {
+        case .idle, .current: return nil
+        case .available(_, let version):
+            #if arch(arm64)
+            return "Update to Version \(version)"
+            #else
+            return "Version \(version) on GitHub"
+            #endif
+        case .downloading: return "Downloading…"
+        case .ready: return "Restart to Update"
+        case .restarting: return "Restarting…"
+        }
+    }
+
     var status: String {
         if checking { return "Checking for updates…" }
         switch state {
@@ -335,41 +361,30 @@ private struct CheckAgainButton: View {
     }
 }
 
-/// The line under the sidebar's top row that offers the update, or says why a check failed.
+/// The line under the sidebar's top row that offers the update, or says how a check went.
 struct SidebarUpdate: View {
     @ObservedObject var chat: Chat
     @ObservedObject private var updates = AppUpdates.shared
 
-    private var title: String? {
-        switch updates.state {
-        case .idle, .current: nil
-        case .available(_, let version): "Update to Version \(version)"
-        case .downloading(let version): "Downloading Version \(version)"
-        case .ready: "Restart to Update"
-        case .restarting: "Restarting"
-        }
-    }
-
     var body: some View {
         let step = updates.nextStep(for: chat)
         VStack(alignment: .leading, spacing: 0) {
-            if let title {
+            if let offer = updates.offer {
                 HStack(spacing: 0) {
                     Button { step?() } label: {
-                        Text(title)
+                        Text(offer)
                             .font(.system(size: 13))
-                            .foregroundStyle(step == nil ? .secondary : .primary)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .allowsHitTesting(step != nil)
+                    .disabled(step == nil)
                     CheckAgainButton()
                 }
             }
-            if let obstacle = updates.obstacle(for: chat) {
-                Text(obstacle)
+            if let note = updates.state.offersUpdate ? updates.obstacle(for: chat) : updates.detail(for: chat) {
+                Text(note)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -387,15 +402,11 @@ struct UpdateButton: View {
     @ObservedObject private var updates = AppUpdates.shared
 
     var body: some View {
-        switch updates.state {
-        case .idle, .current:
+        if let offer = updates.offer {
+            let step = updates.nextStep(for: chat)
+            Button(offer) { step?() }.disabled(step == nil)
+        } else {
             Button("Check for Updates") { Task { await updates.check() } }.disabled(!updates.canCheck)
-        case .available(_, let version):
-            Button("Update to Version \(version)") { updates.nextStep(for: chat)?() }
-        case .downloading(let version):
-            Button("Update to Version \(version)") {}.disabled(true)
-        case .ready, .restarting:
-            Button("Restart to Update") { updates.nextStep(for: chat)?() }.disabled(updates.nextStep(for: chat) == nil)
         }
     }
 }
