@@ -29,6 +29,11 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let content = contentView as? PanelContent,
+           content.dismissSidebar(at: event.locationInWindow) {
+            makeKey()
+            return
+        }
         if event.type == .keyDown {
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if event.keyCode == kVK_Escape && modifiers.isEmpty {
@@ -60,6 +65,17 @@ final class PanelContent: NSHostingView<ChatView> {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) == true }
 
     override func menu(for event: NSEvent) -> NSMenu? { super.menu(for: event) ?? menu }
+
+    func dismissSidebar(at windowPoint: NSPoint) -> Bool {
+        let chat = rootView.chat
+        guard chat.browsing else { return false }
+        let point = convert(windowPoint, from: nil)
+        // The main pane stays against the right edge as the panel animates.
+        let mainWidth = chat.pinnedWidth ?? (bounds.width - ChatView.sidebarWidth)
+        guard bounds.contains(point), point.x >= bounds.maxX - mainWidth else { return false }
+        chat.closeSidebar()
+        return true
+    }
 }
 
 @MainActor

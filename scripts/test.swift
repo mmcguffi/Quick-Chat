@@ -203,6 +203,29 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
     chat.draft = "Typed text"
     expect("it shows the message being written", wait { find(ComposerView.self, in: content).first?.string == "Typed text" })
 
+    func click(at point: NSPoint) {
+        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                                             timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                             eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+        panel.sendEvent(event)
+    }
+
+    chat.openSidebar()
+    chat.stepSidebar(-1)
+    expect("the sidebar previews a new chat", chat.browsesNewChat)
+    expect("the composer waits while browsing", wait { find(ComposerView.self, in: content).first?.isEditable == false })
+    click(at: NSPoint(x: ChatView.sidebarWidth - 0.5, y: panel.frame.height / 2))
+    expect("a click on the sidebar divider keeps it open", chat.browsing)
+    if let composer = find(ComposerView.self, in: content).first {
+        click(at: composer.convert(NSPoint(x: composer.bounds.midX, y: composer.bounds.midY), to: nil))
+    }
+    expect("a click in the chat closes the sidebar", !chat.browsing)
+    expect("the composer gets the keyboard back", wait {
+        guard let composer = find(ComposerView.self, in: content).first else { return false }
+        return composer.isEditable && panel.firstResponder === composer
+    })
+    expect("the open chat and draft are ready to continue", chat.messages.count == 2 && chat.draft == "Typed text")
+
     func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
     expect("the close button is on the corner", close.isVisible && onCorner(), close.frame)
     panel.setFrame(NSRect(x: -5000, y: 200, width: 730, height: 300), display: true)
