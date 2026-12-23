@@ -343,7 +343,7 @@ struct ChatView: View {
             let origin = content.frame(in: .global).origin
             let scrolled = -content.frame(in: .named("conversation")).minY
             let above = selection.first.minY - origin.y - size.height - 5
-            QuoteButton { quote(selection.text) }
+            QuoteActionButton(title: "Quote", hint: "Quote this in your message") { quote(selection.text) }
                 .frame(width: size.width, height: size.height)
                 .background {
                     Capsule().fill(Color(white: 0.36))
@@ -484,19 +484,11 @@ struct ChatView: View {
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel("Quoted text: \(quote.text)")
-                        Button { chat.removeQuote(quote) } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
-                                .frame(width: 22, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove quote")
-                        .help("Remove quote")
+                        RemoveQuoteButton { chat.removeQuote(quote) }
                     }
                     .foregroundStyle(.secondary)
                     .padding(.leading, 10)
-                    .padding(.trailing, 4)
+                    .padding(.trailing, 8)
                     .frame(height: rowHeight)
                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
@@ -903,32 +895,66 @@ private struct FileChip: View {
     }
 }
 
-/// AppKit handles the button's clicks and cursor above the selectable message text.
-private struct QuoteButton: NSViewRepresentable {
-    let quote: () -> Void
+private struct RemoveQuoteButton: View {
+    let remove: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        let highlighted = enabled && hovered
+        QuoteActionButton(title: "Remove quote", hint: "Remove quote", perform: remove)
+            .frame(width: 26, height: 26)
+            .overlay {
+                ZStack {
+                    Circle().fill(.white.opacity(highlighted ? 0.24 : 0.10))
+                    Circle().strokeBorder(.white.opacity(highlighted ? 0.32 : 0.16))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(highlighted ? 1 : 0.8))
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .onHover { hovered = $0 }
+    }
+}
+
+/// SwiftUI draws the label while AppKit handles clicks and the pointing-hand cursor.
+private struct QuoteActionButton: NSViewRepresentable {
+    let title: String
+    let hint: String
+    let perform: () -> Void
 
     func makeNSView(context: Context) -> Control { Control() }
-    func updateNSView(_ view: Control, context: Context) { view.quote = quote }
+    func updateNSView(_ view: Control, context: Context) {
+        view.title = title
+        view.toolTip = hint
+        if view.isEnabled != context.environment.isEnabled {
+            view.isEnabled = context.environment.isEnabled
+            view.window?.invalidateCursorRects(for: view)
+        }
+        view.perform = perform
+    }
 
     final class Control: NSButton {
-        var quote: (() -> Void)?
+        var perform: (() -> Void)?
 
         init() {
             super.init(frame: .zero)
             isBordered = false
             isTransparent = true
             refusesFirstResponder = true
-            title = "Quote"
-            toolTip = "Quote this in your message"
             target = self
-            action = #selector(quoteSelection)
+            action = #selector(invoke)
         }
 
         required init?(coder: NSCoder) { nil }
 
-        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+        override func resetCursorRects() {
+            if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
+        }
 
-        @objc private func quoteSelection() { quote?() }
+        @objc private func invoke() { perform?() }
     }
 }
 

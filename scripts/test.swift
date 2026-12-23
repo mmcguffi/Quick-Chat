@@ -243,6 +243,10 @@ func made(_ name: String, hoursAgo: Double = 0, reply: String = "Fine.") -> Kept
         }
         quoteButton()?.performClick(nil)
         expect("the Quote button attaches the selection", chat.draftQuotes.map(\.text) == ["Here:"])
+        func removeButton() -> NSButton? { find(NSButton.self, in: content).first { $0.title == "Remove quote" } }
+        expect("the quote preview has a remove button", wait { removeButton() != nil })
+        removeButton()?.performClick(nil)
+        expect("the remove button clears the quote and keeps the draft", chat.draftQuotes.isEmpty && chat.draft == "Typed text")
     }
 
     func onCorner() -> Bool { abs(close.frame.midX - panel.frame.minX) < 1 && abs(close.frame.midY - panel.frame.maxY) < 1 }
